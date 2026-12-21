@@ -1,0 +1,41 @@
+#widget, #widget viewport, #widget scrolledwindow {
+    background: #1e1f20;
+    color: #f5f6f6;
+    font-family: Sans;
+    font-size: 13px;
+}
+#widget { box-shadow: inset 0 0 0 1px #454749; }
+#widget #source { color: #bac2be; font-size: 12px; }
+#widget #art {
+    background-image: linear-gradient(140deg, #1db954, #164533);
+    border-radius: 9px;
+    color: white;
+    font-size: 33px;
+}
+#widget #elapsed { color: #c0c9c5; font-size: 11px; font-feature-settings: 'tnum'; }
+#widget button {
+    min-width: 23px;
+    min-height: 28px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 1px 5px;
+    background: transparent;
+    color: #edf2ef;
+    box-shadow: none;
+    text-shadow: none;
+    -gtk-icon-shadow: none;
+}
+#widget button:hover { background: #363a38; }
+#widget button:active, #widget button.active { color: #78e6a4; background: #223d30; }
+#widget button:disabled { color: #757d79; }
+#widget entry {
+    background: #151717;
+    border: 1px solid #575e5b;
+    color: white;
+    border-radius: 6px;
+    caret-color: white;
+}
+#widget entry:focus, #widget button:focus { border-color: #73dda0; }
+#widget progressbar trough, #widget scale trough { min-height: 4px; background: #484e4b; border: none; }
+#widget progressbar progress, #widget scale highlight { min-height: 4px; background: #35ca73; border: none; }
+#widget scale { color: white; }

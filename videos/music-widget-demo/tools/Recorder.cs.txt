@@ -29,15 +29,16 @@ static class Recorder
     [STAThread] static int Main(string[] args)
     {
         var output = args[0];
+        var readme = bool.Parse(args[1]);
         Directory.CreateDirectory(output);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var w = new MainWindow();
+        var profile = Directory.CreateTempSubdirectory("music-widget-demo-");
+        var w = new MainWindow(new HistoryStore(profile.FullName));
+        if (typeof(MainWindow).Assembly.GetName().Version is not { Major: 1, Minor: 5, Build: 0 })
+            throw new InvalidOperationException("This capture requires Music Widget 1.5.0");
         w.Loaded -= (RoutedEventHandler)Delegate.CreateDelegate(typeof(RoutedEventHandler), w, T.GetMethod("OnLoaded", Flags)!);
         Set(w, "_language", UiLanguage.En);
         Set(w, "_userMoved", true);
-        // Suppress only autocomplete during scripted typing, so personal suggestions never enter the footage.
-        // Search and playback still run the application's unmodified network and player implementations.
-        Set(w, "_suppressTextChange", true);
         Call(w, "ApplyLanguage");
         w.Left = 80; w.Top = 80; w.Topmost = false;
         var events = new List<object>();
@@ -62,6 +63,33 @@ static class Recorder
             }
             events.Add(new { time = frame / (double)Fps, action, control, x = point?.X, y = point?.Y });
             invoke();
+        }
+        void Still(string name, ContextMenu? popup = null)
+        {
+            w.UpdateLayout();
+            var width = w.ActualWidth;
+            var height = w.ActualHeight;
+            var offset = new Point();
+            if (popup is not null)
+            {
+                if (!popup.IsOpen || popup.ActualWidth <= 0) throw new Exception("Player menu did not open");
+                offset = w.PointFromScreen(popup.PointToScreen(new Point()));
+                width = Math.Max(width, offset.X + popup.ActualWidth);
+                height = Math.Max(height, offset.Y + popup.ActualHeight);
+            }
+            var still = new RenderTargetBitmap((int)Math.Ceiling(width*2), (int)Math.Ceiling(height*2), 192, 192, PixelFormats.Pbgra32);
+            still.Render(w);
+            if (popup is not null)
+            {
+                var overlay = new DrawingVisual();
+                using (var dc = overlay.RenderOpen())
+                    dc.DrawRectangle(new VisualBrush(popup), null, new Rect(offset, popup.RenderSize));
+                still.Render(overlay);
+            }
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(still));
+            using var file = File.Create(Path.Combine(output, name + ".png"));
+            png.Save(file);
         }
         void FinishFailure(Exception error)
         {
@@ -101,9 +129,9 @@ static class Recorder
                 {
                     case 15: Mark("open-search", "SearchBtn", () => Click(w, "SearchBtn")); break;
                     case 75:
-                        Set(w, "_suppressTextChange", false);
                         Mark("search-youtube", "SearchBtn", () => Click(w, "SearchBtn"));
                         break;
+                    case 125 when readme: Still("search"); break;
                     case 135:
                         var results = Find<ListBox>(w, "Results");
                         var chosen = results.Items.OfType<PlayerItem>().Single(i => i.Track?.Id == LicensedVideoId);
@@ -117,19 +145,41 @@ static class Recorder
                     case 195: Mark("pause", "PlayBtn", () => Click(w, "PlayBtn")); break;
                     case 210:
                         if (Field<LocalPlayer>(w, "_local")!.IsPlaying) throw new Exception("Pause did not pause the real player");
-                        Mark("resume", "PlayBtn", () => Click(w, "PlayBtn")); break;
-                    case 240: Mark("show-volume", "VolumeToggleBtn", () => Click(w, "VolumeToggleBtn")); break;
-                    case 255: Mark("volume-40", "VolumeSlider", () => Find<Slider>(w, "VolumeSlider").Value = 40); break;
-                    case 285: Mark("hide-volume", "VolumeToggleBtn", () => Click(w, "VolumeToggleBtn")); break;
+                        if (readme) Mark("show-volume", "VolumeToggleBtn", () => Click(w, "VolumeToggleBtn"));
+                        else Mark("resume", "PlayBtn", () => Click(w, "PlayBtn"));
+                        break;
+                    case 225 when readme:
+                    case 255 when !readme: Mark("volume-40", "VolumeSlider", () => Find<Slider>(w, "VolumeSlider").Value = 40); break;
+                    case 235 when readme: Still("volume-preview"); break;
+                    case 240 when !readme: Mark("show-volume", "VolumeToggleBtn", () => Click(w, "VolumeToggleBtn")); break;
+                    case 245 when readme: Find<Slider>(w, "VolumeSlider").Value = 0; break;
+                    case 255 when readme:
+                    case 285 when !readme: Mark("hide-volume", "VolumeToggleBtn", () => Click(w, "VolumeToggleBtn")); break;
+                    case 265 when readme: Mark("resume", "PlayBtn", () => Click(w, "PlayBtn")); break;
                     case 300: Mark("compact", "MaximizeBtn", () => Click(w, "MaximizeBtn")); break;
                     case 315: Mark("expand", "MaximizeBtn", () => Click(w, "MaximizeBtn")); break;
                     case 330: Mark("compact", "MaximizeBtn", () => Click(w, "MaximizeBtn")); break;
                     case 345: Mark("minimize", "MinimizeBtn", () => Click(w, "MinimizeBtn")); break;
                     case 365: Mark("restore", null, () => w.SummonFromTray()); break;
-                    case 390:
-                        Set(w, "_suppressTextChange", true);
+                    case 368 when readme:
                         Find<TextBox>(w, "SearchBox").Clear();
-                        Mark("close-search", "SearchBtn", () => Click(w, "SearchBtn")); break;
+                        Click(w, "SearchBtn"); break;
+                    case 372 when readme:
+                        if (Find<StackPanel>(w, "SearchPanel").IsVisible) throw new Exception("Widget not compact");
+                        Still("compact-widget"); break;
+                    case 375 when readme: Click(w, "SearchBtn"); break;
+                    case 380 when readme: Click(w, "TabPlayed"); break;
+                    case 390 when readme:
+                        if (!Find<ListBox>(w, "Results").IsVisible || Find<ListBox>(w, "Results").Items.Count != 1)
+                            throw new Exception("History not visible and isolated");
+                        Still("history");
+                        Click(w, "SearchBtn"); break;
+                    case 395 when readme: Mark("open-player", "OpenBtn", () => Click(w, "OpenBtn")); break;
+                    case 405 when readme:
+                        var menu = Find<Button>(w, "OpenBtn").ContextMenu!;
+                        Still("players", menu);
+                        menu.IsOpen = false;
+                        break;
                 }
                 var local = Field<LocalPlayer>(w, "_local");
                 if (local is not null) Call(w, "OnTick", null, EventArgs.Empty);
@@ -153,7 +203,7 @@ static class Recorder
                 if (frame == Total)
                 {
                     if (local is null || !local.IsPlaying || local.Position.TotalSeconds <= playbackStart + 5) throw new Exception("YouTube playback did not continue through the demo");
-                    if (Math.Abs(local.Volume - .4) > .001) throw new Exception("Actual player volume differs from the demonstrated slider");
+                    if (Math.Abs(local.Volume - (readme ? 0 : .4)) > .001) throw new Exception("Unexpected demo volume");
                     timer.Stop();
                     File.WriteAllText(Path.Combine(output, "events.json"), JsonSerializer.Serialize(events));
                     File.WriteAllText(Path.Combine(output, "frames.json"), JsonSerializer.Serialize(metadata));
@@ -170,7 +220,7 @@ static class Recorder
             w.Loaded -= ready;
             try
             {
-                Find<Slider>(w, "VolumeSlider").Value = 60;
+                Find<Slider>(w, "VolumeSlider").Value = readme ? 0 : 60;
                 Click(w, "MaximizeBtn");
                 await Dispatcher.Yield(DispatcherPriority.Background);
                 elapsed.Restart(); timer.Start();
@@ -178,7 +228,8 @@ static class Recorder
             catch (Exception error) { FinishFailure(error); }
         };
         w.Loaded += ready;
-        app.Run(w);
+        try { app.Run(w); }
+        finally { profile.Delete(recursive: true); }
         return Environment.ExitCode;
     }
 }

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Music Widget
+Comment=Control desktop media and play local files or YouTube audio
+Comment[id]=Kendalikan pemutar desktop dan putar berkas lokal atau audio YouTube
+Icon=music-widget
+Exec=music-widget
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupNotify=true

@@ -4,16 +4,18 @@
 
 # 🎵 Simple Music Widget
 
-**A tiny, futuristic now-playing overlay for Windows.**
-Control media in Windows apps and browsers via SMTC, or open local files directly in VLC or mpv.
+**A compact now-playing widget for Windows and Linux.**
+Control apps and browsers through Windows SMTC or Linux MPRIS, or open local files directly in VLC or mpv.
 
 **[Download Music Widget v1.5.0 for Windows x64 (Google Drive)](https://drive.google.com/file/d/107pF8593Yw2TPKaNXQNiBItn4YN_1B58/view?usp=sharing)** · 75.22 MB
 
-<img src="docs/music-widget-youtube-demo.gif" width="720" alt="English demo of live YouTube search, selecting a song, playback, volume, resizing, and hide/restore"/>
+**[Run on Linux](#linux)** · GTK 3 · Ubuntu and Debian
+
+<img src="docs/music-widget-youtube-demo.gif" width="800" alt="Music Widget 1.5.0 on Windows: search YouTube, play a result, adjust volume, view history and choose VLC or mpv"/>
 
 </div>
 
-The silent GIF shows the real Windows app in English: search YouTube, pick a result, and play it without opening a browser. Longer network waits are shortened; the charcoal–green backdrop is presentation artwork, not a change to the widget UI.
+The silent demo shows Music Widget 1.5.0 playing [Hiraeth by Scott Buckley](https://www.youtube.com/watch?v=XPZL2yFOeA8) on Windows. It uses a temporary profile and a live YouTube search. Network waits are shortened. The background and captions are part of the demo, not the widget.
 
 Social-video sources, English captions, and music attribution: [`videos/music-widget-demo/`](videos/music-widget-demo/README.md).
 
@@ -21,7 +23,7 @@ Social-video sources, English captions, and music attribution: [`videos/music-wi
 
 ## ✨ Why this widget?
 
-Music Widget reads Windows **System Media Transport Controls (SMTC)** for compatible apps. It also controls VLC and mpv sessions launched from the widget, and has a built-in audio player for local files and YouTube.
+Music Widget follows compatible media players using **SMTC** on Windows and **MPRIS** on Linux. Both versions support local files, YouTube search and direct VLC and mpv sessions. The features below describe the Windows version; see [Linux](#linux) for its desktop integration.
 
 - **Native Windows widget** — WPF with a self-contained Windows x64 release.
 - 🌐 **Bilingual UI** — English by default with a compact `ID/EN` toggle saved between sessions.
@@ -42,9 +44,13 @@ Music Widget reads Windows **System Media Transport Controls (SMTC)** for compat
 
 ## 📸 Screenshots
 
-| Compact widget | YouTube search & results | Volume + template preview |
-|---|---|---|
-| <img src="docs/compact-widget.png" width="300"/> | <img src="docs/search.png" width="300"/> | <img src="docs/volume-preview.png" width="300"/> |
+| Windows 1.5.0 · Compact player | Volume |
+|---|---|
+| <img src="docs/compact-widget.png" width="400" alt="Compact YouTube playback with scrolling title"/> | <img src="docs/volume-preview.png" width="440" alt="Expanded player paused with the volume slider at 40 percent"/> |
+| **YouTube search** | **Playback history** |
+| <img src="docs/search.png" width="440" alt="Live YouTube results for Scott Buckley Hiraeth"/> | <img src="docs/history.png" width="400" alt="Played track available in History"/> |
+| **Windows · Open with** | **Linux · GTK player** |
+| <img src="docs/players.png" width="420" alt="Open files with the built-in player, VLC or mpv"/> | <img src="docs/linux-widget.png" width="410" alt="Linux Music Widget with playback controls"/> |
 
 ---
 
@@ -134,7 +140,7 @@ dotnet run -c Release
 powershell -NoProfile -File scripts/regression-window-controls.ps1
 ```
 
-The default suite exercises real WPF windows, native geometry, button hit targets, both resize grips, repeated minimize/restore, metadata precedence, stale search completions, and Results/History transitions. It does not run the normal startup path, contact YouTube, alter saved preferences/history, signal an existing widget instance, or stop other processes. CI and the release workflow run this suite before packaging.
+The default suite exercises real WPF windows, native geometry, button hit targets, both resize grips, repeated minimize/restore, metadata precedence, stale search completions, and Results/History transitions. It does not run the normal startup path, contact YouTube, alter saved preferences/history, signal an existing widget instance, or stop other processes. CI runs this suite before the publish smoke test.
 
 For an interactive Windows session with SMTC and media playback available:
 
@@ -229,9 +235,35 @@ The app does not upload history to any service. YouTube search/playback uses you
 
 ---
 
-## 🐧 Linux?
+## Linux
 
-Not yet. The widget is built on Windows-only tech (SMTC + WPF). A Linux version would need a separate app (MPRIS/D-Bus + GTK/Qt) and is planned as a future, separate project.
+Music Widget 1.5.0 for Linux is a GTK 3 desktop app. It needs Python 3.10 or newer and a desktop session with D-Bus. On Ubuntu 22.04+ or Debian 12+, run from the repository:
+
+```sh
+sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 mpv
+/usr/bin/python3 linux/widget.py
+```
+
+- **External players:** the widget follows MPRIS players on your session bus, preferring a playing source. Position, duration and transport controls depend on the player.
+- **Local playback:** use Open to select files. The built-in audio player runs mpv without a video window. Choose VLC or mpv to open a separate player with its own controls. VLC is optional and needs its HTTP interface (`vlc`, `vlc-data` on Ubuntu/Debian).
+  On X11 systems without a working GPU context, start with `MUSIC_WIDGET_MPV_VO=x11 music-widget` to use mpv's software X11 output.
+- **YouTube:** put an up-to-date `yt-dlp` and its supported JavaScript runtime on PATH. Open Search, enter a title and press Enter. Play a result or the entire list. Only successful YouTube plays enter History.
+- **Window:** drag the header, resize from either side, or toggle width. Minimize uses the tray when supported, otherwise the taskbar. Launch again to restore. Close or Ctrl+Q exits and stops only playback launched by this widget. Your desktop may override always-on-top and positioning.
+- **Preferences:** English/Indonesian, recent searches and YouTube history are saved in `$XDG_CONFIG_HOME/music-widget/state.json` (default `~/.config/music-widget/state.json`). Linux uses the desktop launcher rather than Windows startup and update notifications.
+
+### Build Linux packages locally
+
+```sh
+sh linux/build.sh
+sudo apt install ./dist/music-widget_1.5.0_all.deb
+music-widget
+```
+
+The `.deb` adds an application menu entry. Alternatively, extract `dist/music-widget-1.5.0-linux.tar.gz` and run `./music-widget-1.5.0/widget.py` with the same system dependencies. Neither package bundles the players. Keep packages in `dist/` and use Google Drive for distribution.
+
+### Linux checks
+
+`sh linux/test.sh` uses a private D-Bus session, Xvfb, `xauth`, FFmpeg, mpv, VLC and a temporary profile. Add `--youtube` to check a live search and muted playback. Add `--capture` to refresh the Linux screenshot in `docs/`.
 
 ---
 
