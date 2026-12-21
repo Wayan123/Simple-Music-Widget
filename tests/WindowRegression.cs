@@ -11,13 +11,14 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using MusicWidget;
 
-internal static class WindowRegression
+internal static partial class WindowRegression
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
     private static readonly Type WindowType = typeof(MainWindow);
     private static string? _snapshotDirectory;
     private static int _failures;
     private static int _passed;
+    private static HistoryStore _history = null!;
 
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
@@ -27,14 +28,29 @@ internal static class WindowRegression
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Contains("--print"))
+        {
+            // Stand in only for the external executable. Never contact a network service.
+            if (args.Contains("--no-playlist"))
+            {
+                var id = args[^1].Split('=').Last();
+                if (!id.StartsWith("queue-") || !ushort.TryParse(id.Split('-')[1], out var port)) return 1;
+                Console.WriteLine($"2|http://127.0.0.1:{port}/track.wav");
+                return 0;
+            }
+            File.WriteAllText("starting", Environment.ProcessId.ToString());
+            File.Move("starting", "started");
+            Thread.Sleep(TimeSpan.FromSeconds(15));
+            return 1;
+        }
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        // The fixture pumps DispatcherFrames instead of Application.Run. Async WPF
+        // operations started between frames must still resume on the owning STA.
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
         var snapshotIndex = Array.IndexOf(args, "--snapshots");
         if (snapshotIndex >= 0) _snapshotDirectory = args[snapshotIndex + 1];
         var suiteIndex = Array.IndexOf(args, "--suite");
         var suite = suiteIndex < 0 ? "All" : args[suiteIndex + 1];
-        // These collections stay in memory. No tests call history/language persistence.
-        HistoryStore.Searches.Clear();
-        HistoryStore.Played.Clear();
         if (suite is "All" or "Window")
         {
             Run("minimize suppresses media popups until explicit restore", MinimizeUntilSummoned);
@@ -58,10 +74,29 @@ internal static class WindowRegression
             Run("language refresh preserves playable search results", SearchLanguage);
             Run("editing suggestions retains the last completed results", SearchSuggestions);
             Run("search error remains separate from history", SearchError);
+            Run("a visible suggestion opens without clicking List first", SuggestionVisibility);
+            Run("skipping the final track restores external playback", RestoreExternal);
+            Run("failed requests never enter played history", FailedTrack);
+            Run("editing a pending query stops its child process", CancelSearch);
+            Run("invalid entries do not break saved history", PersistedHistory);
+            Run("playback progress clears after session loss", ResetProgress);
+            Run("pause and resume with stale SMTC timestamps", StaleTimeline);
+            Run("SMTC seek, rate and track boundaries", TimelineBoundaries);
+            Run("long titles and artists stay visible through a full marquee cycle", MarqueeCycle);
+            Run("new and restored titles do not inherit scrolling offsets", MarqueeReplacement);
+            Run("language, delete and history persist in an isolated profile", LanguageAndDelete);
         }
-        if (suite is not ("All" or "Window" or "Presentation")) throw new ArgumentException("Unknown suite");
+        if (suite == "YouTube") Run("live YouTube streaming and timeline", LiveYouTube);
+        else if (suite is "VLC" or "mpv") Run($"{suite} direct playback without SMTC", w => DirectPlayback(w, Enum.Parse<DirectKind>(suite)));
+        else if (suite is "Chrome" or "Edge") Run($"{suite} media integration", w => ExternalPlayback(w, suite));
+        else if (suite is not ("All" or "Window" or "Presentation")) throw new ArgumentException("Unknown suite");
         if (args.Contains("--playback"))
+        {
             Run("real playback preserves volume and metadata across source changes", PlaybackVolume);
+            Run("loop restarts audio until turned off", LoopPlayback);
+            Run("play all advances, previous rewinds the queue and next returns to SMTC", QueuePlayback);
+            Run("changing files while ffmpeg buffers cannot resurrect the old source", ReplaceBuffer);
+        }
         app.Shutdown();
         Console.WriteLine($"Regression: {_passed} passed, {_failures} failed");
         return _failures == 0 ? 0 : 1;
@@ -70,11 +105,11 @@ internal static class WindowRegression
     private static void Run(string name, Action<MainWindow> scenario)
     {
         MainWindow? window = null;
+        var directory = Directory.CreateTempSubdirectory("musicwidget-profile-");
         try
         {
-            HistoryStore.Searches.Clear();
-            HistoryStore.Played.Clear();
-            window = new MainWindow();
+            _history = new HistoryStore(directory.FullName);
+            window = new MainWindow(_history);
             // Exercise the real WPF window, without startup SMTC, tray, network, or singleton effects.
             window.Loaded -= (RoutedEventHandler)Delegate.CreateDelegate(typeof(RoutedEventHandler), window,
                 WindowType.GetMethod("OnLoaded", Private)!);
@@ -93,7 +128,11 @@ internal static class WindowRegression
             Console.Error.WriteLine($"FAIL {name}: {(e is TargetInvocationException ? e.InnerException : e)?.Message}");
             _failures++;
         }
-        finally { window?.Close(); }
+        finally
+        {
+            window?.Close();
+            directory.Delete(recursive: true);
+        }
     }
 
     private static void MinimizeUntilSummoned(MainWindow w)
@@ -241,6 +280,219 @@ internal static class WindowRegression
         Capture(w, "restored");
     }
 
+    private static void ReplaceBuffer(MainWindow w)
+    {
+        var folder = Directory.CreateTempSubdirectory("musicwidget-buffer-");
+        try
+        {
+            var input = Path.Combine(folder.FullName, "old.wav");
+            var replacement = Path.Combine(folder.FullName, "new.wav");
+            WriteWave(input, 1);
+            WriteWave(replacement, 6);
+            var converted = Path.Combine(folder.FullName, "converted.flac");
+            var convert = new System.Diagnostics.ProcessStartInfo(YouTubeService.ResolveFfmpeg())
+            {
+                UseShellExecute = false, CreateNoWindow = true,
+                ArgumentList = { "-nostdin", "-loglevel", "error", "-i", input, converted }
+            };
+            using var encoder = System.Diagnostics.Process.Start(convert)!;
+            Assert(encoder.WaitForExit(5000) && encoder.ExitCode == 0, "Cannot create FLAC fixture");
+            var player = new LocalPlayer(new System.Windows.Interop.WindowInteropHelper(w).Handle);
+            Set(w, "_local", player);
+            var first = player.PlayFileAsync(converted);
+            Assert(!first.IsCompleted, "FFmpeg is required for the buffering scenario");
+            player.PlayFileAsync(replacement).GetAwaiter().GetResult();
+            WaitFor(() => first.IsCompleted && player.Duration.TotalSeconds > 0, "Replacement media did not open");
+            first.GetAwaiter().GetResult();
+            Assert(player.Duration.TotalSeconds >= 5 && player.IsPlaying, "The old load replaced the new WAV");
+            player.Stop();
+            player.TogglePlayPause();
+            Assert(!player.IsPlaying, "Playing without a source reported active playback");
+            var fromFlac = player.PlayFileAsync(converted);
+            WaitFor(() => fromFlac.IsCompleted && player.Duration.TotalSeconds is > 0.8 and < 2 && player.IsPlaying &&
+                player.Position.TotalSeconds > 0.1, "A subsequent FLAC did not play through the bridge");
+            fromFlac.GetAwaiter().GetResult();
+            var live = player.PlayStreamAsync(input, TimeSpan.Zero, "Unknown duration", "Fixture");
+            WaitFor(() => live.IsCompleted && player.Position.TotalSeconds > 0.1, "Unknown-duration audio stalled");
+            live.GetAwaiter().GetResult();
+            Assert(player.Duration == TimeSpan.Zero, "A live stream borrowed the temporary file length");
+        }
+        finally
+        {
+            (WindowType.GetField("_local", Private)!.GetValue(w) as LocalPlayer)?.Stop();
+            folder.Delete(recursive: true);
+        }
+    }
+
+    private static void WriteWave(string path, int seconds)
+    {
+        using var file = File.Create(path);
+        using var writer = new BinaryWriter(file, System.Text.Encoding.ASCII);
+        var bytes = seconds * 16000 * 2;
+        writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
+        writer.Write(bytes + 36);
+        writer.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
+        writer.Write(16); writer.Write((ushort)1); writer.Write((ushort)1);
+        writer.Write(16000); writer.Write(32000); writer.Write((ushort)2); writer.Write((ushort)16);
+        writer.Write(System.Text.Encoding.ASCII.GetBytes("data")); writer.Write(bytes);
+        file.SetLength(bytes + 44);
+    }
+
+    private static void QueuePlayback(MainWindow w) => WithOfflineTool(() =>
+    {
+        var file = Path.Combine(_history.DirectoryPath, "Queue.wav");
+        WriteWave(file, 2);
+        var bytes = File.ReadAllBytes(file);
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        using var cancel = new CancellationTokenSource();
+        var serve = Task.Run(async () =>
+        {
+            while (!cancel.IsCancellationRequested)
+            {
+                using var client = await listener.AcceptTcpClientAsync(cancel.Token);
+                using var stream = client.GetStream();
+                using var reader = new StreamReader(stream);
+                while (await reader.ReadLineAsync(cancel.Token) is { Length: > 0 }) { }
+                var headers = $"HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n";
+                await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(headers), cancel.Token);
+                await stream.WriteAsync(bytes, cancel.Token);
+            }
+        });
+        try
+        {
+            Control<Slider>(w, "VolumeSlider").Value = 0;
+            Publish(w, true);
+            Complete(w, [new("Queue A", $"queue-{port}-a"), new("Queue B", $"queue-{port}-b")]);
+            Click(w, "PlayAllBtn");
+            bool Active(string title) => Title(w) == title && _history.Played.FirstOrDefault()?.Title == title &&
+                Field<LocalPlayer?>(w, "_local")?.Position.TotalSeconds > 0.1;
+            WaitFor(() => Active("Queue A"), "Play all did not open A");
+            WaitFor(() => Active("Queue B"), "Queue did not advance to B");
+            Click(w, "PrevBtn");
+            WaitFor(() => Active("Queue A"), "Previous did not return to A");
+            Click(w, "NextBtn");
+            WaitFor(() => Active("Queue B"), "Next did not reopen B");
+            Click(w, "NextBtn");
+            Assert(Title(w) == "Fixture external track" && _history.Played.Count == 2, "Queue handoff or history incorrect");
+        }
+        finally
+        {
+            cancel.Cancel();
+            try { serve.GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        }
+    });
+
+    private static void LoopPlayback(MainWindow w)
+    {
+        var file = Path.Combine(_history.DirectoryPath, "Loop.wav");
+        WriteWave(file, 1);
+        Control<Slider>(w, "VolumeSlider").Value = 0;
+        Click(w, "LoopBtn");
+        Call(w, "PlayLocalFileAsync", file);
+        var player = Field<LocalPlayer>(w, "_local");
+        WaitFor(() => player.Position.TotalSeconds > 0.6, "Loop fixture stalled");
+        WaitFor(() => player.IsPlaying && player.Position.TotalSeconds < 0.4, "Loop did not restart");
+        Click(w, "LoopBtn");
+        WaitFor(() => !player.IsPlaying && !Field<bool>(w, "_ownedPlaybackActive"), "Disabling loop did not allow completion");
+    }
+
+    private static void LanguageAndDelete(MainWindow w)
+    {
+        _history.AddPlayed(new("Delete fixture", "to-delete"));
+        Click(w, "LangBtn");
+        Assert(File.ReadAllText(Path.Combine(_history.DirectoryPath, "language.txt")) == "id", "Language did not persist");
+        Click(w, "SearchBtn");
+        Click(w, "TabPlayed");
+        var list = Control<ListBox>(w, "Results");
+        var row = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(0);
+        var delete = Descendants(row).OfType<Button>().Single(b => b.IsVisible);
+        ((IInvokeProvider)new ButtonAutomationPeer(delete).GetPattern(PatternInterface.Invoke)!).Invoke();
+        Settle(w);
+        Assert(list.Items.Count == 0 && new HistoryStore(_history.DirectoryPath).Played.Count == 0,
+            "The history row reappeared after deletion");
+        Click(w, "LangBtn");
+        Assert(File.ReadAllText(Path.Combine(_history.DirectoryPath, "language.txt")) == "en", "English was not restored");
+    }
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject node)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+        {
+            var child = VisualTreeHelper.GetChild(node, i);
+            yield return child;
+            foreach (var item in Descendants(child)) yield return item;
+        }
+    }
+
+    private static int VisibleInk(MainWindow w, string viewportName)
+    {
+        var viewport = Control<FrameworkElement>(w, viewportName);
+        var origin = viewport.TranslatePoint(new Point(), w);
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(w.ActualWidth), (int)Math.Ceiling(w.ActualHeight),
+            96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(w);
+        var rect = new Int32Rect((int)Math.Ceiling(origin.X), (int)Math.Ceiling(origin.Y),
+            (int)viewport.ActualWidth - 1, (int)viewport.ActualHeight - 1);
+        var pixels = new int[rect.Width * rect.Height];
+        bitmap.CopyPixels(rect, pixels, rect.Width * 4, 0);
+        return pixels.Count(p => (p & 255) > 100);
+    }
+
+    private static void MarqueeCycle(MainWindow w)
+    {
+        const string text = "Hiraeth — Scott Buckley / Perjalanan Pulang Melintasi Lautan dan Langit Biru 夕暮れ";
+        Call(w, "SetTitleText", text);
+        Call(w, "SetArtistText", text);
+        Settle(w);
+        Assert(Title(w) == text && Control<TextBlock>(w, "TitleText").ToolTip as string == text, "Full title was lost");
+        foreach (var name in new[] { "Title", "Artist" })
+        {
+            var transform = Control<TranslateTransform>(w, name + "Transform");
+            var original = Control<TextBlock>(w, name + "Text");
+            var viewport = Control<FrameworkElement>(w, name + "Viewport");
+            Assert(original.ActualWidth > viewport.ActualWidth, "Text was constrained before scrolling");
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                WaitFor(() => transform.X < -4, "Marquee never advanced");
+                Assert(VisibleInk(w, name + "Viewport") > 40, "Actual animation lost visible text");
+                transform.BeginAnimation(TranslateTransform.XProperty, null);
+                var copy = Control<TextBlock>(w, name + "Copy");
+                var cycle = copy.TranslatePoint(new Point(), original).X;
+                Assert(cycle > original.ActualWidth && cycle < original.ActualWidth + 50, "Incorrect repeat spacing");
+                for (int i = 0; i <= 12; i++)
+                {
+                    transform.X = -cycle * i / 12;
+                    Assert(VisibleInk(w, name + "Viewport") > 40, $"Blank {name} frame at {i}/12");
+                    if (name == "Title" && i is 0 or 6 or 11) Capture(w, "marquee-" + i);
+                }
+            }
+        }
+    }
+
+    private static void MarqueeReplacement(MainWindow w)
+    {
+        Call(w, "SetTitleText", "Panjang sekali untuk sebuah judul lagu yang harus berjalan sampai akhir");
+        Settle(w);
+        var transform = Control<TranslateTransform>(w, "TitleTransform");
+        if (SystemParameters.ClientAreaAnimation) WaitFor(() => transform.X < -25, "Long title did not scroll");
+        Call(w, "SetTitleText", "Baru\r\nHari Ini");
+        Settle(w);
+        Assert(Title(w) == "Baru Hari Ini" && transform.X == 0 && !transform.HasAnimatedProperties, "Short title retained the old scroll offset");
+        Click(w, "HideBtn");
+        Call(w, "SetTitleText", "Kembali");
+        w.SummonFromTray();
+        Settle(w);
+        Assert(Title(w) == "Kembali" && VisibleInk(w, "TitleViewport") > 40, "Title missing after restore");
+        Call(w, "SetTitleText", "Hiraeth by Scott Buckley: Cinematic Instrumental");
+        Settle(w);
+        w.Width = 700;
+        Settle(w);
+        Assert(transform.X == 0 && !transform.HasAnimatedProperties && VisibleInk(w, "TitleViewport") > 40, "Expanded title kept scrolling");
+    }
+
     private static void PlaybackVolume(MainWindow w)
     {
         var directory = Path.Combine(Path.GetTempPath(), "musicwidget-regression-" + Guid.NewGuid().ToString("N"));
@@ -249,19 +501,8 @@ internal static class WindowRegression
         {
             var first = Path.Combine(directory, "First fixture.wav");
             var second = Path.Combine(directory, "Second fixture.wav");
-            using (var file = File.Create(first))
-            using (var writer = new BinaryWriter(file, System.Text.Encoding.ASCII))
-            {
-                const int bytes = 3 * 16000 * 2;
-                writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
-                writer.Write(bytes + 36);
-                writer.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
-                writer.Write(16); writer.Write((ushort)1); writer.Write((ushort)1);
-                writer.Write(16000); writer.Write(32000); writer.Write((ushort)2); writer.Write((ushort)16);
-                writer.Write(System.Text.Encoding.ASCII.GetBytes("data")); writer.Write(bytes);
-                file.SetLength(bytes + 44);
-            }
-            File.Copy(first, second);
+            WriteWave(first, 3);
+            WriteWave(second, 5);
             Control<Slider>(w, "VolumeSlider").Value = 20;
             Call(w, "PlayLocalFileAsync", first);
             var player = (LocalPlayer)WindowType.GetField("_local", Private)!.GetValue(w)!;
@@ -269,10 +510,15 @@ internal static class WindowRegression
             Assert(Math.Abs(player.Volume - 0.2) < 0.001, "Starting playback discarded the selected volume");
             Control<Slider>(w, "VolumeSlider").Value = 0;
             Call(w, "PlayLocalFileAsync", second);
-            WaitFor(() => player.Duration.TotalSeconds >= 2 && player.IsPlaying, "The second silent WAV did not open");
+            WaitFor(() => player.Duration.TotalSeconds >= 4 && player.IsPlaying, "The second silent WAV did not open");
             Assert(player.Volume == 0, "Changing the source discarded mute");
             Publish(w, playing: true);
-            Assert(Control<TextBlock>(w, "TitleText").Tag as string == "Second fixture", "Real owned playback lost its track identity");
+            Assert(Control<TextBlock>(w, "TitleText").Text == "Second fixture", "Real owned playback lost its track identity");
+            Click(w, "NextBtn");
+            Assert(!player.IsPlaying, "Skip did not stop local playback");
+            Click(w, "RepeatBtn");
+            WaitFor(() => player.IsPlaying && player.Duration.TotalSeconds >= 4, "Repeat did not reopen the last local file");
+            Assert(player.Volume == 0, "Repeat discarded mute");
         }
         finally
         {
@@ -281,11 +527,11 @@ internal static class WindowRegression
         }
     }
 
-    private static void WaitFor(Func<bool> condition, string failure)
+    private static void WaitFor(Func<bool> condition, string failure, int timeoutSeconds = 8)
     {
         var frame = new DispatcherFrame();
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
-        var deadline = DateTime.UtcNow.AddSeconds(8);
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
         timer.Tick += (_, _) =>
         {
             if (condition() || DateTime.UtcNow >= deadline) { timer.Stop(); frame.Continue = false; }
@@ -303,8 +549,8 @@ internal static class WindowRegression
         Control<TextBlock>(w, "Source").Text = "Owned source";
         Control<ProgressBar>(w, "Progress").Value = 0.25;
         Publish(w, playing: true);
-        Assert(Control<TextBlock>(w, "TitleText").Tag as string == "Owned fixture", "Foreign event replaced the owned title");
-        Assert(Control<TextBlock>(w, "ArtistText").Tag as string == "Owned artist", "Foreign event replaced the owned artist");
+        Assert(Control<TextBlock>(w, "TitleText").Text == "Owned fixture", "Foreign event replaced the owned title");
+        Assert(Control<TextBlock>(w, "ArtistText").Text == "Owned artist", "Foreign event replaced the owned artist");
         Assert(Control<TextBlock>(w, "Source").Text == "Owned source", "Foreign event replaced the controlled source");
         Assert(Math.Abs(Control<ProgressBar>(w, "Progress").Value - 0.25) < 0.001, "Foreign timeline replaced owned progress");
     }
@@ -314,7 +560,7 @@ internal static class WindowRegression
         Set(w, "_ownedPlaybackActive", true);
         Call(w, "SetTitleText", "Fixture loading");
         Call(w, "Render", new MediaSnapshot("", "", "", false, false, null, TimeSpan.Zero, TimeSpan.Zero));
-        Assert(Control<TextBlock>(w, "TitleText").Tag as string == "Fixture loading", "Missing external session erased owned loading state");
+        Assert(Control<TextBlock>(w, "TitleText").Text == "Fixture loading", "Missing external session erased owned loading state");
         Assert(w.IsVisible, "Missing external session hid owned playback");
     }
 
@@ -343,8 +589,8 @@ internal static class WindowRegression
     private static void SearchHistoryRoundTrip(MainWindow w)
     {
         Complete(w, Hits);
-        HistoryStore.Played.Clear();
-        HistoryStore.Played.Add(new("Fixture history", "history-only"));
+        _history.Played.Clear();
+        _history.Played.Add(new("Fixture history", "history-only"));
         Click(w, "TabPlayed");
         AssertTracks(w, "history-only");
         Click(w, "TabResults");
@@ -354,8 +600,8 @@ internal static class WindowRegression
 
     private static void BackgroundSearch(MainWindow w)
     {
-        HistoryStore.Played.Clear();
-        HistoryStore.Played.Add(new("Fixture history", "history-only"));
+        _history.Played.Clear();
+        _history.Played.Add(new("Fixture history", "history-only"));
         Click(w, "TabPlayed");
         Complete(w, Hits);
         AssertTracks(w, "history-only");
@@ -383,7 +629,7 @@ internal static class WindowRegression
     private static void SearchSuggestions(MainWindow w)
     {
         Complete(w, Hits);
-        HistoryStore.Searches.Add("fixture saved query");
+        _history.Searches.Add("fixture saved query");
         Control<TextBox>(w, "SearchBox").Text = "fixture";
         Assert(Control<ListBox>(w, "Results").Items.Cast<PlayerItem>().Any(i => i.Query == "fixture saved query"), "Typing did not show saved-query suggestions");
         Click(w, "TabResults");
@@ -393,13 +639,127 @@ internal static class WindowRegression
     private static void SearchError(MainWindow w)
     {
         Complete(w, Array.Empty<YtResult>(), "Fixture search failure");
-        HistoryStore.Played.Clear();
-        HistoryStore.Played.Add(new("Fixture history", "history-only"));
+        _history.Played.Clear();
+        _history.Played.Add(new("Fixture history", "history-only"));
         Click(w, "TabPlayed");
         AssertTracks(w, "history-only");
         Click(w, "TabResults");
         var rows = Control<ListBox>(w, "Results").Items.Cast<PlayerItem>().ToArray();
         Assert(rows.Any(i => i.Track is null && i.Subtitle == "Fixture search failure"), "Returning to results erased the search error");
+    }
+
+    private static void SuggestionVisibility(MainWindow w)
+    {
+        _history.Searches.Add("fixture saved query");
+        Click(w, "SearchBtn");
+        Control<TextBox>(w, "SearchBox").Text = "fixture";
+        Settle(w);
+        Assert(Control<ListBox>(w, "Results").IsVisible, "Matching suggestions were hidden");
+        Click(w, "ResultsToggleBtn");
+        Control<TextBox>(w, "SearchBox").Text = "fixture s";
+        Assert(!Control<ListBox>(w, "Results").IsVisible, "Typing undid explicit Hide");
+    }
+
+    private static void RestoreExternal(MainWindow w)
+    {
+        Set(w, "_ownedPlaybackActive", true);
+        Call(w, "SetTitleText", "Local fixture");
+        Publish(w, playing: true);
+        Click(w, "NextBtn");
+        Assert(Control<TextBlock>(w, "TitleText").Text == "Fixture external track",
+            "The stopped track still owns the display");
+        Assert(Math.Abs(Control<ProgressBar>(w, "Progress").Value - 10d / 120) < 0.001, "Wrong external progress");
+    }
+
+    private static void StaleTimeline(MainWindow w)
+    {
+        var clock = new PlaybackTimeline();
+        var start = DateTimeOffset.UnixEpoch.AddDays(100);
+        double Sample(bool playing, int seconds) =>
+            clock.Position(10, 90, playing, 1, start, start.AddSeconds(seconds), seconds);
+        Assert(Sample(true, 2) == 12, "Initial timestamp age was ignored");
+        Assert(Sample(false, 3) == 13 && Sample(false, 20) == 13, "Stale position reset or advanced during pause");
+        Assert(Sample(true, 21) == 13 && Sample(true, 22) == 14, "Paused interval was counted after resume");
+        Assert(clock.Position(40, 90, true, 1, start, start.AddSeconds(23), 23) == 40,
+            "An updated position reused an old timestamp");
+    }
+
+    private static void TimelineBoundaries(MainWindow w)
+    {
+        var clock = new PlaybackTimeline();
+        var start = DateTimeOffset.UnixEpoch.AddDays(100);
+        double Sample(double pos, double rate, int update, int now) =>
+            clock.Position(pos, 60, true, rate, start.AddSeconds(update), start.AddSeconds(now), now);
+        Assert(Sample(5, 1.5, 0, 2) == 8, "1.5x rate ignored");
+        Assert(Sample(5, 1, 0, 4) == 11 && Sample(5, 1, 0, 5) == 12, "Rate change rewrote elapsed time");
+        Assert(Sample(45, 1, 6, 6) == 45 && Sample(2, 1, 7, 7) == 2, "Seek was not authoritative");
+        Assert(Sample(59, 1.5, 8, 10) == 60, "Timeline exceeded track duration");
+        Assert(Sample(0, 1, 15, 11) == 0, "Future timestamp made position negative");
+        Assert(clock.Position(12, 0, true, 1, start, start.AddSeconds(12), 12) == 0, "Unknown duration retained a position");
+    }
+
+    private static void ResetProgress(MainWindow w)
+    {
+        Publish(w, playing: true);
+        Call(w, "Render", new MediaSnapshot("", "", "", false, false, null, TimeSpan.Zero, TimeSpan.Zero));
+        Assert(Control<ProgressBar>(w, "Progress").Value == 0, "Session loss retained progress");
+        w.SummonFromTray();
+        Settle(w);
+        Assert(Control<TextBlock>(w, "TitleText").Text == "No media playing", "Old title survived restore");
+    }
+
+    private static void WithOfflineTool(Action run)
+    {
+        var executable = typeof(YouTubeService).GetField("_ytdlp", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var previous = executable.GetValue(null);
+        executable.SetValue(null, Environment.ProcessPath);
+        try { run(); }
+        finally { executable.SetValue(null, previous); }
+    }
+
+    private static void FailedTrack(MainWindow w) => WithOfflineTool(() =>
+    {
+        Complete(w, Hits);
+        Click(w, "PlayAllBtn");
+        WaitFor(() => Control<TextBlock>(w, "TitleText").Text == "Load failed", "Queue never reported its final failure");
+        Assert(_history.Played.Count == 0, "Unplayable results polluted history");
+    });
+
+    private static void CancelSearch(MainWindow w) => WithOfflineTool(() =>
+    {
+        var cwd = Environment.CurrentDirectory;
+        try
+        {
+            Environment.CurrentDirectory = _history.DirectoryPath;
+            Click(w, "SearchBtn");
+            var box = Control<TextBox>(w, "SearchBox");
+            box.Text = "fixture";
+            Call(w, "DoSearch");
+            int pid = 0;
+            WaitFor(() => File.Exists("started") && int.TryParse(File.ReadAllText("started"), out pid), "Offline search did not start");
+            using var child = System.Diagnostics.Process.GetProcessById(pid);
+            box.Text = "different";
+            WaitFor(() => child.HasExited, "The obsolete search kept running");
+            Click(w, "TabResults");
+            Assert(!Control<ListBox>(w, "Results").Items.Cast<PlayerItem>().Any(row => row.Subtitle != null),
+                "Cancelled search displayed a failure");
+        }
+        finally { Environment.CurrentDirectory = cwd; }
+    });
+
+    private static void PersistedHistory(MainWindow w)
+    {
+        var dir = _history.DirectoryPath;
+        File.WriteAllText(Path.Combine(dir, "searches.json"), """[null, "  ", " Song ", "song", "second"]""");
+        File.WriteAllText(Path.Combine(dir, "played.json"), """[null, {}, {"Title":"A","Id":"x"}, {"Title":"B","Id":"x"}]""");
+        var store = new HistoryStore(dir);
+        Assert(store.MatchSearches("s").SequenceEqual(["Song", "second"]), "Invalid or duplicate searches survived loading");
+        Assert(store.Played.Single().Title == "A", "Invalid or duplicate tracks survived loading");
+        for (var i = 0; i < 51; i++) store.AddSearch($"track {i}");
+        store.RemoveSearch("TRACK 50");
+        var saved = new HistoryStore(dir);
+        Assert(saved.Searches.Count == 49 && saved.Searches[0] == "track 49" && saved.Searches[^1] == "track 1",
+            "History limit, ordering or deletion was lost after reloading");
     }
 
     private static void DragGrip(MainWindow w, string name, double delta)

@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('All', 'Window', 'Presentation')]
+    [ValidateSet('All', 'Window', 'Presentation', 'YouTube', 'Chrome', 'Edge', 'VLC', 'mpv')]
     [string]$Suite = 'All',
     [string]$SnapshotDirectory,
     [switch]$IncludePlayback
@@ -20,6 +20,6 @@ if ($IncludePlayback) { $arguments += '--playback' }
 
 # The default runner owns its WPF windows without App.OnStartup, SMTC, or yt-dlp.
 # IncludePlayback adds a disposable SMTC player with synthetic silent WAV files.
-# Neither mode signals the personal singleton, persists history, or kills processes.
+# Live suites launch disposable fixtures. Only child processes created by the suite are closed.
 & dotnet @arguments
 if ($LASTEXITCODE -ne 0) { throw "Music Widget regression suite failed (exit $LASTEXITCODE)." }

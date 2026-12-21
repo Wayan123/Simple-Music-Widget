@@ -1,8 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -38,9 +39,16 @@ public partial class MainWindow : Window
     private const double ExpandedWidgetWidth = 520;
 
     private readonly MediaService _media = new();
+    private readonly HistoryStore _history;
+    private readonly string _languageFile;
+    private MediaSnapshot? _external;
+    private bool _closed;
+    private bool _marqueeQueued;
+    private bool _listHidden;
     private LocalPlayer? _local;
+    private DirectPlayer? _direct;
     private TrayIcon? _tray;
-    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private double _durationSec;
     private bool _autoStart;
     private bool _manualHide;      // Hide and Minimize both suppress auto-show until an explicit summon
@@ -48,11 +56,14 @@ public partial class MainWindow : Window
     private double _widthBeforeExpand = CompactWidgetWidth;
 
     // Queue of tracks to auto-advance through; index of the current track.
-    private readonly List<YtResult> _queue = new();
+    private IReadOnlyList<YtResult> _queue = Array.Empty<YtResult>();
     private int _queueIndex = -1;
-    private YtResult? _lastTrack;   // for Repeat
-    private bool _queueActive;      // our own queue is loading/playing; don't auto-hide
-    private bool _ownedPlaybackActive; // local/YouTube playback started by this widget
+    private YtResult? _lastTrack;
+    private string? _lastFile;
+    private string? _pendingFile;
+    private CancellationTokenSource? _resolveRequest;
+    private CancellationTokenSource? _searchRequest;
+    private bool _ownedPlaybackActive;
     private int _playGeneration;    // ignores stale async YouTube/local load completions
     private int _searchGeneration;  // ignores stale YouTube search completions
     private enum ListView { Results, Suggestions, History }
@@ -63,26 +74,54 @@ public partial class MainWindow : Window
     private string? _searchError;
     private bool _updatingVolumeUi; // prevents slider sync from setting volume recursively
     private double _widgetVolume = 1.0; // persisted slider value for the widget-owned player
-    private UiLanguage _language = LoadLanguage();
+    private UiLanguage _language;
     private bool IsIndonesian => _language == UiLanguage.Id;
-    private string? _titleMarqueeKey;
-    private string? _artistMarqueeKey;
     private bool _userMoved;        // user dragged the window; keep their position, just don't clip
 
-    public MainWindow()
+    public MainWindow() : this(new HistoryStore(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MusicWidget"))) { }
+
+    public MainWindow(HistoryStore history)
     {
+        _history = history;
+        _languageFile = Path.Combine(history.DirectoryPath, "language.txt");
+        _language = LoadLanguage();
         InitializeComponent();
-        TitleText.Tag = TitleText.Text;
-        ArtistText.Tag = ArtistText.Text;
         ApplyLanguage();
         // Boot auto-start (from Startup shortcut) stays hidden until music; manual launch shows now.
         _autoStart = Environment.GetCommandLineArgs().Any(a =>
             a.Equals("--autostart", StringComparison.OrdinalIgnoreCase));
         Loaded += OnLoaded;
-        Closed += (_, _) => { _timer.Stop(); _media.Dispose(); _local?.Dispose(); _tray?.Dispose(); };
+        Closed += OnClosed;
         _timer.Tick += OnTick;
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) QueueMarqueeUpdate();
+            else
+            {
+                StopMarquee(TitleTransform, TitleCopy);
+                StopMarquee(ArtistTransform, ArtistCopy);
+            }
+        };
         TitleViewport.SizeChanged += (_, _) => QueueMarqueeUpdate();
         ArtistViewport.SizeChanged += (_, _) => QueueMarqueeUpdate();
+        TitleText.SizeChanged += (_, _) => ResetMarquee(TitleTransform, TitleCopy);
+        ArtistText.SizeChanged += (_, _) => ResetMarquee(ArtistTransform, ArtistCopy);
+    }
+
+    private void OnClosed(object? sender, EventArgs e)
+    {
+        _closed = true;
+        _timer.Stop();
+        _searchGeneration++;
+        _playGeneration++;
+        _searchRequest?.Cancel();
+        _resolveRequest?.Cancel();
+        StopDirect();
+        _media.Dispose();
+        _local?.Dispose();
+        _tray?.Dispose();
+        _tray = null;
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -93,53 +132,32 @@ public partial class MainWindow : Window
         if (_autoStart) Hide();          // boot: wait for music
         else SummonWidget();             // manual launch: show immediately (usable even when idle)
 
-        // Create the local/stream player (SMTC) after the window exists; guard against early init.
-        try
+        _media.Changed += Render;
+        IsVisibleChanged += (_, _) =>
         {
-            _local = new LocalPlayer(new WindowInteropHelper(this).EnsureHandle()) { Volume = _widgetVolume };
-            AttachLocalPlayerHandlers(_local);
-        }
-        catch { /* SMTC for local playback unavailable; external-source control still works */ }
-
-        _media.Changed += snap => Dispatcher.Invoke(() => Render(snap));
+            _timer.IsEnabled = IsVisible && !_closed;
+            if (_timer.IsEnabled) OnTick(this, EventArgs.Empty);
+        };
+        _timer.IsEnabled = IsVisible;
+        UpdateVolumeDisplay();
+        _ = CheckUpdatesAsync();
         try
         {
             await _media.InitializeAsync();
         }
         catch (Exception ex)
         {
+            if (_closed || _ownedPlaybackActive) return;
             SetTitleText(Text("SMTC unavailable", "SMTC tidak tersedia"));
             SetArtistText(ex.Message);
         }
-        UpdateVolumeDisplay();
-        _timer.Start();
-        _ = CheckUpdatesAsync();
-        TrimWorkingSet(); // release startup memory back to the OS
     }
 
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
-    private static extern bool SetProcessWorkingSetSize(IntPtr proc, int min, int max);
-
-    private static void TrimWorkingSet()
+    private UiLanguage LoadLanguage()
     {
         try
         {
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            SetProcessWorkingSetSize(System.Diagnostics.Process.GetCurrentProcess().Handle, -1, -1);
-        }
-        catch { }
-    }
-
-    private static readonly string SettingsDir =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MusicWidget");
-    private static readonly string LanguageFile = Path.Combine(SettingsDir, "language.txt");
-
-    private static UiLanguage LoadLanguage()
-    {
-        try
-        {
-            var value = File.Exists(LanguageFile) ? File.ReadAllText(LanguageFile).Trim() : "en";
+            var value = File.Exists(_languageFile) ? File.ReadAllText(_languageFile).Trim() : "en";
             return value.Equals("id", StringComparison.OrdinalIgnoreCase) ? UiLanguage.Id : UiLanguage.En;
         }
         catch { return UiLanguage.En; }
@@ -149,8 +167,8 @@ public partial class MainWindow : Window
     {
         try
         {
-            Directory.CreateDirectory(SettingsDir);
-            File.WriteAllText(LanguageFile, IsIndonesian ? "id" : "en");
+            Directory.CreateDirectory(_history.DirectoryPath);
+            File.WriteAllText(_languageFile, IsIndonesian ? "id" : "en");
         }
         catch { }
     }
@@ -165,6 +183,10 @@ public partial class MainWindow : Window
         LangBtn.ToolTip = IsIndonesian ? "Switch to English" : "Ganti ke Bahasa Indonesia";
         SearchBtn.ToolTip = Text("Search YouTube", "Cari YouTube");
         OpenBtn.ToolTip = Text("Open local media file", "Buka file media lokal");
+        OpenBuiltIn.Header = Text("Built-in player…", "Pemutar bawaan…");
+        OpenVlc.Header = Text("Open with VLC…", "Buka dengan VLC…");
+        OpenMpv.Header = Text("Open with mpv…", "Buka dengan mpv…");
+        ClosePlayer.Header = Text("Close external player", "Tutup pemutar eksternal");
         MinimizeBtn.ToolTip = Text("Minimize to tray", "Minimize ke tray");
         MaximizeBtn.ToolTip = _isExpanded
             ? Text("Restore compact size", "Kembalikan ukuran kecil")
@@ -193,7 +215,7 @@ public partial class MainWindow : Window
         ApplyLanguage();
     }
 
-    private async System.Threading.Tasks.Task CheckUpdatesAsync()
+    private async Task CheckUpdatesAsync()
     {
         var tag = await UpdateService.CheckAsync();
         if (tag is not null)
@@ -204,28 +226,65 @@ public partial class MainWindow : Window
 
     private void AttachLocalPlayerHandlers(LocalPlayer player)
     {
-        player.Ended += () => Dispatcher.Invoke(OnOwnedPlaybackEnded);
-        player.Failed += message => Dispatcher.Invoke(() => HandleOwnedPlaybackFailure(message));
+        player.Opened += () =>
+        {
+            _lastFile = _pendingFile;
+            _lastTrack = _queueIndex >= 0 ? _queue[_queueIndex] : null;
+            if (_lastTrack is null) return;
+            _history.AddPlayed(_lastTrack);
+            if (_listView == ListView.History || (_listView == ListView.Suggestions && string.IsNullOrWhiteSpace(SearchBox.Text)))
+                RefreshList();
+        };
+        player.Ended += OnOwnedPlaybackEnded;
+        player.PreviousRequested += PreviousOwned;
+        player.Failed += HandleOwnedPlaybackFailure;
     }
 
     private void OnOwnedPlaybackEnded()
     {
-        if (_queueIndex >= 0 && _queueIndex + 1 < _queue.Count) PlayNextInQueue();
-        else { _local?.Stop(); _queueActive = false; _ownedPlaybackActive = false; }
+        if (_queueIndex >= 0 && _queueIndex + 1 < _queue.Count)
+        {
+            PlayQueueIndex(_queueIndex + 1);
+            return;
+        }
+        StopOwned();
+        Render(_external ?? new MediaSnapshot("", "", "", false, false, null, TimeSpan.Zero, TimeSpan.Zero));
     }
 
-    private void HandleOwnedPlaybackFailure(string message)
+    private void StopOwned()
     {
-        SetTitleText(Text("Playback failed", "Gagal memutar media"));
-        SetArtistText(message);
+        _playGeneration++;
+        StopDirect();
+        _resolveRequest?.Cancel();
+        _local?.Stop();
+        _ownedPlaybackActive = false;
+        _queue = Array.Empty<YtResult>();
+        _queueIndex = -1;
+        _pendingFile = null;
+        _durationSec = 0;
+        Progress.Value = 0;
         PlayBtn.Content = "\uE768";
-        if (_queueIndex >= 0 && _queueIndex + 1 < _queue.Count) PlayNextInQueue();
-        else { _queueActive = false; _ownedPlaybackActive = false; }
+    }
+
+    private void HandleOwnedPlaybackFailure(string message) =>
+        HandleFailure(Text("Playback failed", "Gagal memutar media"), message);
+
+    private void HandleFailure(string title, string message)
+    {
+        if (_queueIndex >= 0 && _queueIndex + 1 < _queue.Count)
+        {
+            PlayQueueIndex(_queueIndex + 1);
+            return;
+        }
+        StopOwned();
+        SetTitleText(title);
+        SetArtistText(message);
     }
 
     private void Render(MediaSnapshot s)
     {
-        // Explicit Hide/Minimize takes precedence over media-triggered visibility changes.
+        if (_closed || string.Equals(s.SourceApp, "MusicWidget", StringComparison.OrdinalIgnoreCase)) return;
+        _external = s;
         var suppressAutoShow = _manualHide;
         if (_ownedPlaybackActive) return;
 
@@ -238,8 +297,8 @@ public partial class MainWindow : Window
             Art.Source = null;
             Progress.Value = 0;
             PlayBtn.Content = "\uE768"; // play glyph
-            QueueMarqueeUpdate();
-            if ((suppressAutoShow || (SearchPanel.Visibility != Visibility.Visible && !_queueActive && !_ownedPlaybackActive)) && IsVisible) Hide();
+            _durationSec = 0;
+            if ((suppressAutoShow || SearchPanel.Visibility != Visibility.Visible) && IsVisible) Hide();
             return;
         }
 
@@ -249,13 +308,16 @@ public partial class MainWindow : Window
         {
             Hide();
         }
-        SetTitleText(s.Title);
-        SetArtistText(s.Artist);
+        DisplaySnapshot(s);
+    }
+
+    private void DisplaySnapshot(MediaSnapshot s)
+    {
         Source.Text = string.IsNullOrWhiteSpace(s.SourceApp) ? Text("Music", "Musik") : s.SourceApp;
+        SetTitleText(string.IsNullOrWhiteSpace(s.Title) ? Source.Text : s.Title);
+        SetArtistText(s.Artist);
         Art.Source = s.Thumbnail;
         PlayBtn.Content = s.IsPlaying ? "\uE769" : "\uE768"; // pause : play
-        QueueMarqueeUpdate();
-
         _durationSec = s.Duration.TotalSeconds;
         UpdateProgress(s.Position.TotalSeconds);
     }
@@ -265,150 +327,136 @@ public partial class MainWindow : Window
         Progress.Value = _durationSec > 0 ? Math.Clamp(posSec / _durationSec, 0, 1) : 0;
     }
 
-    private void SetTitleText(string? text) => SetMarqueeText(TitleText, text, ref _titleMarqueeKey);
+    private void SetTitleText(string? text) => SetMarqueeText(TitleText, TitleTransform, TitleCopy, text);
+    private void SetArtistText(string? text) => SetMarqueeText(ArtistText, ArtistTransform, ArtistCopy, text);
 
-    private void SetArtistText(string? text) => SetMarqueeText(ArtistText, text, ref _artistMarqueeKey);
-
-    private void SetMarqueeText(TextBlock textBlock, string? text, ref string? previousKey)
+    private void SetMarqueeText(TextBlock original, TranslateTransform transform, TextBlock copy, string? text)
     {
-        var value = text ?? "";
-        if (textBlock.Tag as string == value) return;
-        textBlock.Tag = value;
-        textBlock.Text = value;
-        previousKey = null;
+        if (original.Text == text) return;
+        var value = text?.ReplaceLineEndings(" ").Replace('\t', ' ').Trim() ?? "";
+        if (original.Text == value) return;
+        original.Text = value;
+        ResetMarquee(transform, copy);
+    }
+
+    private void ResetMarquee(TranslateTransform transform, TextBlock copy)
+    {
+        StopMarquee(transform, copy);
         QueueMarqueeUpdate();
     }
 
     private void QueueMarqueeUpdate()
     {
+        if (_closed || _marqueeQueued || !IsVisible) return;
+        _marqueeQueued = true;
         _ = Dispatcher.BeginInvoke(new Action(UpdateMarquees), DispatcherPriority.Loaded);
     }
 
     private void UpdateMarquees()
     {
-        UpdateMarquee(TitleViewport, TitleText, TitleTransform, ref _titleMarqueeKey, speedPixelsPerSecond: 26);
-        UpdateMarquee(ArtistViewport, ArtistText, ArtistTransform, ref _artistMarqueeKey, speedPixelsPerSecond: 22);
+        _marqueeQueued = false;
+        if (!IsVisible) return;
+        UpdateMarquee(TitleViewport, TitleText, TitleCopy, TitleTransform, 26);
+        UpdateMarquee(ArtistViewport, ArtistText, ArtistCopy, ArtistTransform, 22);
     }
 
-    private static void UpdateMarquee(Border viewport, TextBlock text, TranslateTransform transform,
-                                      ref string? previousKey, double speedPixelsPerSecond)
+    private static void UpdateMarquee(Canvas viewport, TextBlock text, TextBlock copy,
+                                      TranslateTransform transform, double speed)
     {
-        var original = text.Tag as string ?? text.Text ?? "";
-        if (viewport.ActualWidth <= 0 || string.IsNullOrWhiteSpace(original))
+        // Canvas gives the strip its natural width. Only the viewport clips the moving pair.
+        if (!SystemParameters.ClientAreaAnimation || viewport.ActualWidth <= 0 || text.ActualWidth <= viewport.ActualWidth)
         {
-            text.Text = original;
-            StopMarquee(transform, ref previousKey);
+            StopMarquee(transform, copy);
             return;
         }
-
-        var viewportWidth = viewport.ActualWidth;
-        var originalWidth = MeasureTextWidth(text, original);
-        var key = $"{original}|{viewportWidth:0.0}|{originalWidth:0.0}";
-        if (key == previousKey) return;
-        previousKey = key;
-
-        transform.BeginAnimation(TranslateTransform.XProperty, null);
-        transform.X = 0;
-
-        var overflow = originalWidth - viewportWidth;
-        if (overflow <= 4)
-        {
-            text.Text = original;
-            return;
-        }
-
-        const string gap = "     •     ";
-        var cycleText = original + gap;
-        var cycleWidth = MeasureTextWidth(text, cycleText);
-        text.Text = cycleText + original;
-
-        var seconds = Math.Clamp(cycleWidth / speedPixelsPerSecond, 8, 30);
-        var animation = new DoubleAnimation
+        if (transform.HasAnimatedProperties) return;
+        copy.Visibility = Visibility.Visible;
+        var cycle = text.ActualWidth + copy.Margin.Left;
+        transform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation
         {
             From = 0,
-            To = -cycleWidth,
-            Duration = TimeSpan.FromSeconds(seconds),
-            BeginTime = TimeSpan.FromSeconds(0.4),
-            RepeatBehavior = RepeatBehavior.Forever,
-            FillBehavior = FillBehavior.Stop
-        };
-        transform.BeginAnimation(TranslateTransform.XProperty, animation);
+            To = -cycle,
+            Duration = TimeSpan.FromSeconds(cycle / speed),
+            BeginTime = TimeSpan.FromSeconds(0.7),
+            RepeatBehavior = RepeatBehavior.Forever
+        });
     }
 
-    private static double MeasureTextWidth(TextBlock source, string text)
+    private static void StopMarquee(TranslateTransform transform, TextBlock copy)
     {
-        var dpi = VisualTreeHelper.GetDpi(source);
-        var formatted = new FormattedText(
-            text,
-            CultureInfo.CurrentUICulture,
-            source.FlowDirection,
-            new Typeface(source.FontFamily, source.FontStyle, source.FontWeight, source.FontStretch),
-            source.FontSize,
-            source.Foreground,
-            dpi.PixelsPerDip);
-        return formatted.WidthIncludingTrailingWhitespace;
-    }
-
-    private static void StopMarquee(TranslateTransform transform, ref string? previousKey)
-    {
-        previousKey = null;
-        transform.BeginAnimation(TranslateTransform.XProperty, null);
+        if (transform.HasAnimatedProperties) transform.BeginAnimation(TranslateTransform.XProperty, null);
         transform.X = 0;
+        copy.Visibility = Visibility.Collapsed;
     }
 
-    // Lightweight 500ms poll keeps the progress bar moving between SMTC events.
+    // Sample the actual player clock; dispatcher ticks are not a time source.
     private void OnTick(object? sender, EventArgs e)
     {
+        if (_direct is not null) return;
         if (_ownedPlaybackActive)
         {
             if (_local is null) return;
             PlayBtn.Content = _local.IsPlaying ? "\uE769" : "\uE768";
-            if (_local.Duration.TotalSeconds > 0) _durationSec = _local.Duration.TotalSeconds;
+            _durationSec = _local.Duration.TotalSeconds;
             UpdateProgress(_local.Position.TotalSeconds);
             return;
         }
 
         var s = _media.PollTimeline();
-        if (s is null) return;
-        PlayBtn.Content = s.IsPlaying ? "\uE769" : "\uE768";
-        if (s.Duration.TotalSeconds > 0) _durationSec = s.Duration.TotalSeconds;
-        UpdateProgress(s.Position.TotalSeconds);
+        if (s is not { } timeline) return;
+        PlayBtn.Content = timeline.IsPlaying ? "\uE769" : "\uE768";
+        _durationSec = timeline.Duration.TotalSeconds;
+        UpdateProgress(timeline.Position.TotalSeconds);
     }
 
     private async void OnPlayPause(object sender, RoutedEventArgs e)
     {
-        if (_ownedPlaybackActive && _local is not null) { _local.TogglePlayPause(); return; }
+        if (_direct is not null) { _direct.Send(Transport.Toggle); return; }
+        if (_ownedPlaybackActive)
+        {
+            _local?.TogglePlayPause();
+            OnTick(this, EventArgs.Empty);
+            return;
+        }
         await _media.PlayPauseAsync();
     }
 
     private async void OnPrev(object sender, RoutedEventArgs e)
     {
-        if (_ownedPlaybackActive && _queueIndex > 0) { _queueIndex -= 2; PlayNextInQueue(); return; }
-        if (_ownedPlaybackActive && _local is not null) { _local.Restart(); return; }
+        if (_direct is not null) { _direct.Send(Transport.Previous); return; }
+        if (_ownedPlaybackActive) { PreviousOwned(); return; }
         await _media.PreviousAsync();
+    }
+
+    private void PreviousOwned()
+    {
+        if (_queueIndex > 0) PlayQueueIndex(_queueIndex - 1);
+        else _local?.Restart();
     }
 
     private async void OnNext(object sender, RoutedEventArgs e)
     {
-        if (_ownedPlaybackActive && _queueIndex >= 0 && _queueIndex + 1 < _queue.Count) { PlayNextInQueue(); return; }
-        if (_ownedPlaybackActive && _local is not null) { _playGeneration++; _local.Stop(); _ownedPlaybackActive = false; _queueActive = false; return; }
+        if (_direct is not null) { _direct.Send(Transport.Next); return; }
+        if (_ownedPlaybackActive) { OnOwnedPlaybackEnded(); return; }
         await _media.NextAsync();
     }
 
     // Bring the widget up on demand (from tray), opening search so it's usable when idle.
     private void SummonWidget()
     {
+        if (_closed) return;
         _manualHide = false;
+        var openSearch = SearchPanel.Visibility != Visibility.Visible;
+        if (openSearch) SearchPanel.Visibility = Visibility.Visible;
         Show();
         // A native/system minimize must be restored only after the HWND is visible.
         if (WindowState != WindowState.Normal) WindowState = WindowState.Normal;
-        // Defer panel-open to after layout so SizeToContent grows the window reliably.
+        // Focus and position after SizeToContent applies the search panel's height.
         _ = Dispatcher.BeginInvoke(new Action(() =>
         {
             if (_manualHide || !IsVisible) return;
-            if (SearchPanel.Visibility != Visibility.Visible)
+            if (openSearch)
             {
-                SearchPanel.Visibility = Visibility.Visible;
                 Results.Visibility = Visibility.Collapsed;
                 UpdateResultsToggleText();
                 SearchBox.Focus();
@@ -453,28 +501,94 @@ public partial class MainWindow : Window
         }), DispatcherPriority.Loaded);
     }
 
-    private async void OnOpenFile(object sender, RoutedEventArgs e)
+    private void OnOpenFile(object sender, RoutedEventArgs e)
     {
-        var dlg = new OpenFileDialog
-        {
-            Title = Text("Choose local music/video file", "Pilih file musik/video lokal"),
-            Filter = LocalPlayer.OpenDialogFilter
-        };
-        if (dlg.ShowDialog() != true) return;
-        await PlayLocalFileAsync(dlg.FileName);
+        var menu = OpenBtn.ContextMenu;
+        menu.PlacementTarget = OpenBtn;
+        menu.Placement = PlacementMode.Bottom;
+        menu.IsOpen = true;
     }
 
-    private async System.Threading.Tasks.Task PlayLocalFileAsync(string path)
+    private async void OnChoosePlayer(object sender, RoutedEventArgs e)
     {
+        DirectKind? kind = sender == OpenVlc ? DirectKind.VLC : sender == OpenMpv ? DirectKind.mpv : null;
+        var dlg = new OpenFileDialog
+        {
+            Title = Text("Choose local music/video", "Pilih musik/video lokal"),
+            Filter = LocalPlayer.OpenDialogFilter,
+            Multiselect = kind.HasValue
+        };
+        if (dlg.ShowDialog(this) != true || _closed) return;
+        if (kind.HasValue) StartDirect(kind.Value, dlg.FileNames);
+        else await PlayLocalFileAsync(dlg.FileName);
+    }
 
-        var generation = ++_playGeneration;
-        _queue.Clear(); _queueIndex = -1; _queueActive = false;  // local file is standalone
-        _ownedPlaybackActive = true;
-        _durationSec = 0;
-        Progress.Value = 0;
+    internal void StartDirect(DirectKind kind, string[] files)
+    {
+        StopOwned();
         Art.Source = null;
-        SetTitleText(Text("Loading local file...", "Memuat file lokal..."));
-        SetArtistText(Path.GetFileName(path));
+        Source.Text = kind.ToString();
+        SetTitleText(Path.GetFileNameWithoutExtension(files[0]));
+        SetArtistText("");
+        try { _direct = DirectPlayer.Start(kind, files); }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException
+            or System.Net.Sockets.SocketException or UnauthorizedAccessException)
+        {
+            HandleFailure(Text($"Cannot open {kind}", $"Tidak dapat membuka {kind}"),
+                Text("Check the installation and PATH.", "Periksa instalasi dan PATH."));
+            return;
+        }
+        _ownedPlaybackActive = true;
+        VolumePanel.Visibility = Visibility.Collapsed;
+        VolumeToggleBtn.Foreground = Brushes.White;
+        RepeatBtn.IsEnabled = LoopBtn.IsEnabled = VolumeToggleBtn.IsEnabled = false;
+        ClosePlayer.Visibility = Visibility.Visible;
+        _ = ObserveDirectAsync(_direct);
+    }
+
+    private async Task ObserveDirectAsync(DirectPlayer player)
+    {
+        try
+        {
+            await player.MonitorAsync(snapshot =>
+            {
+                if (_direct == player) DisplaySnapshot(snapshot);
+            });
+        }
+        catch (Exception ex)
+        {
+            if (_direct != player) return;
+            System.Diagnostics.Trace.WriteLine($"Player control unavailable: {ex.GetType().Name}");
+            HandleFailure(Text("Player disconnected", "Koneksi pemutar terputus"),
+                Text("Reopen the file to reconnect.", "Buka kembali file untuk menyambung."));
+            return;
+        }
+        if (_direct == player) OnOwnedPlaybackEnded();
+    }
+
+    private void OnClosePlayer(object sender, RoutedEventArgs e)
+    {
+        if (_direct is not null) OnOwnedPlaybackEnded();
+    }
+
+    private void StopDirect()
+    {
+        if (_direct is not { } player) return;
+        _direct = null;
+        player.Dispose();
+        RepeatBtn.IsEnabled = LoopBtn.IsEnabled = VolumeToggleBtn.IsEnabled = true;
+        ClosePlayer.Visibility = Visibility.Collapsed;
+    }
+
+    private async Task PlayLocalFileAsync(string path)
+    {
+        StopOwned();
+        var generation = _playGeneration;
+        _pendingFile = path;
+        _ownedPlaybackActive = true;
+        Art.Source = null;
+        SetTitleText(Path.GetFileNameWithoutExtension(path));
+        SetArtistText("");
         Source.Text = Text("Local file", "File lokal");
         QueueMarqueeUpdate();
         try
@@ -484,15 +598,26 @@ public partial class MainWindow : Window
             await pl.PlayFileAsync(path);
             if (generation != _playGeneration) return;
             if (!_ownedPlaybackActive) return;
-            SetTitleText(Path.GetFileNameWithoutExtension(path));
-            SetArtistText("");
-            Source.Text = Text("Local file", "File lokal");
             PlayBtn.Content = pl.IsPlaying ? "\uE769" : "\uE768";
         }
-        catch (Exception ex) { if (generation == _playGeneration) HandleOwnedPlaybackFailure(ex.Message); }
+        catch (Exception ex)
+        {
+            if (generation == _playGeneration) HandleOwnedPlaybackFailure(ex.Message);
+            return;
+        }
+
+        try
+        {
+            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
+            var tags = await file.Properties.GetMusicPropertiesAsync();
+            if (generation != _playGeneration) return;
+            if (!string.IsNullOrWhiteSpace(tags.Title) && tags.Title != file.Name) SetTitleText(tags.Title);
+            SetArtistText(string.IsNullOrWhiteSpace(tags.Artist) ? tags.AlbumArtist : tags.Artist);
+        }
+        catch (Exception ex) { System.Diagnostics.Trace.WriteLine($"Local metadata unavailable: {ex.GetType().Name}"); }
     }
 
-    // Returns the player, creating it on demand if eager init failed.
+    // Do not register a local SMTC session until the user needs the player.
     private LocalPlayer? EnsurePlayer()
     {
         if (_local is null)
@@ -586,8 +711,14 @@ public partial class MainWindow : Window
     {
         if (_suppressTextChange) return;
         _searchGeneration++;
+        _searchRequest?.Cancel();
         _searchPending = false;
         ShowSuggestions(SearchBox.Text);
+        if (!_listHidden && Results.Items.Count > 0)
+        {
+            Results.Visibility = Visibility.Visible;
+            UpdateResultsToggleText();
+        }
     }
 
     private void ShowSuggestions(string prefix)
@@ -598,11 +729,11 @@ public partial class MainWindow : Window
         if (prefix.Length == 0)
         {
             // Empty box: surface recently played so they can be replayed.
-            foreach (var t in HistoryStore.Played)
+            foreach (var t in _history.Played)
                 Results.Items.Add(new PlayerItem { Display = "\u266A " + t.Title, Track = t, Deletable = true, Subtitle = Text("YouTube • music template", "YouTube • template musik") });
             return;
         }
-        foreach (var q in HistoryStore.MatchSearches(prefix))
+        foreach (var q in _history.MatchSearches(prefix))
             Results.Items.Add(new PlayerItem { Display = "\uE721 " + q, Query = q, Deletable = true, Subtitle = Text("Saved search", "Pencarian tersimpan") });
     }
 
@@ -639,7 +770,10 @@ public partial class MainWindow : Window
         var q = SearchBox.Text.Trim();
         if (q.Length == 0) return;
         var generation = ++_searchGeneration;
-        HistoryStore.AddSearch(q);
+        _searchRequest?.Cancel();
+        using var request = _searchRequest = new CancellationTokenSource();
+        _history.AddSearch(q);
+        _listHidden = false;
         _searchPending = true;
         _hasSearched = true;
         _searchError = null;
@@ -648,12 +782,17 @@ public partial class MainWindow : Window
         ShowSearchResults();
         try
         {
-            var hits = await YouTubeService.SearchAsync(q);
+            var hits = await YouTubeService.SearchAsync(q, cancellationToken: request.Token);
             CompleteSearch(generation, hits, null);
         }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception ex)
         {
             CompleteSearch(generation, Array.Empty<YtResult>(), ex.Message);
+        }
+        finally
+        {
+            if (_searchRequest == request) _searchRequest = null;
         }
     }
 
@@ -669,6 +808,7 @@ public partial class MainWindow : Window
 
     private void OnTabResults(object sender, RoutedEventArgs e)
     {
+        _listHidden = false;
         Results.Visibility = Visibility.Visible;
         UpdateResultsToggleText();
         ShowSearchResults();
@@ -678,13 +818,14 @@ public partial class MainWindow : Window
     {
         _listView = ListView.History;
         Results.Items.Clear();
-        foreach (var t in HistoryStore.Played)
+        foreach (var t in _history.Played)
             Results.Items.Add(new PlayerItem { Display = "\u266A " + t.Title, Track = t, Deletable = true,
                 Subtitle = Text("YouTube • music template", "YouTube • template musik") });
     }
 
     private void OnTabPlayed(object sender, RoutedEventArgs e)
     {
+        _listHidden = false;
         Results.Visibility = Visibility.Visible;
         UpdateResultsToggleText();
         ShowPlayedHistory();
@@ -718,79 +859,64 @@ public partial class MainWindow : Window
         if (tracks.Count > 0) StartQueue(tracks, 0);
     }
 
-    private void StartQueue(List<YtResult> tracks, int index)
+    private void StartQueue(IReadOnlyList<YtResult> tracks, int index)
     {
-        _queue.Clear();
-        _queue.AddRange(tracks);
-        _queueIndex = index - 1;
-        _ownedPlaybackActive = true;
-        PlayNextInQueue();
+        StopDirect();
+        _queue = tracks;
         SearchPanel.Visibility = Visibility.Collapsed;
+        PlayQueueIndex(index);
     }
 
-    private void PlayNextInQueue()
+    private void PlayQueueIndex(int index)
     {
-        if (_queueIndex + 1 >= _queue.Count)
-        {
-            _playGeneration++;
-            _local?.Stop();
-            _queueActive = false;
-            _ownedPlaybackActive = false;
-            return;
-        }
-        _local?.Stop();
-        _queueIndex++;
-        _ = PlayTrackAsync(_queue[_queueIndex]);
+        _queueIndex = index;
+        _pendingFile = null;
+        _ = PlayTrackAsync(_queue[index]);
     }
 
-    private async System.Threading.Tasks.Task PlayTrackAsync(YtResult r)
+    private async Task PlayTrackAsync(YtResult r)
     {
         var generation = ++_playGeneration;
-        _lastTrack = r;
-        _queueActive = true;
+        _resolveRequest?.Cancel();
+        _local?.Stop();
         _ownedPlaybackActive = true;
-        _durationSec = 0;            // reset so progress bar starts fresh for the new track
+        _durationSec = 0;
         Progress.Value = 0;
-        Art.Source = null;           // show the built-in music template instead of stale art
-        HistoryStore.AddPlayed(r);
-        SetTitleText(Text("Loading...", "Memuat...")); SetArtistText(r.Title); Source.Text = "YouTube";
+        PlayBtn.Content = "\uE768";
+        Art.Source = null;
+        SetTitleText(r.Title);
+        SetArtistText(Text("Loading...", "Memuat..."));
+        Source.Text = "YouTube";
+        using var request = _resolveRequest = new CancellationTokenSource();
         try
         {
-            var url = await YouTubeService.GetAudioUrlAsync(r.Id);
+            var audio = await YouTubeService.ResolveAudioAsync(r.Id, request.Token);
             if (generation != _playGeneration) return;
-            if (url is null) { HandleTrackLoadFailure(Text("Empty audio URL", "URL audio kosong")); return; }
-
-            SetTitleText("Buffering...");
-            var pl = EnsurePlayer();
-            if (pl is null) { HandleTrackLoadFailure(Text("Player unavailable", "Pemutar tidak tersedia")); return; }
-            await pl.PlayStreamAsync(url, r.Title, "YouTube");
+            SetArtistText(Text("Buffering...", "Menyiapkan audio..."));
+            var pl = EnsurePlayer() ?? throw new InvalidOperationException(Text("Player unavailable", "Pemutar tidak tersedia"));
+            await pl.PlayStreamAsync(audio.Url, audio.Duration, r.Title, "YouTube");
             if (generation != _playGeneration) return;
-            if (!_ownedPlaybackActive) return;
             SetTitleText(r.Title);
             SetArtistText("YouTube");
-            Source.Text = "YouTube";
             PlayBtn.Content = pl.IsPlaying ? "\uE769" : "\uE768";
         }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            if (generation == _playGeneration) HandleTrackLoadFailure(ex.Message);
+            if (generation == _playGeneration) HandleFailure(Text("Load failed", "Gagal memuat"), ex.Message);
         }
-    }
-
-    private void HandleTrackLoadFailure(string message)
-    {
-        SetTitleText(Text("Load failed", "Gagal memuat"));
-        SetArtistText(message);
-        if (_queueIndex >= 0 && _queueIndex + 1 < _queue.Count) PlayNextInQueue();
-        else { _queueActive = false; _ownedPlaybackActive = false; }
+        finally
+        {
+            if (_resolveRequest == request) _resolveRequest = null;
+        }
     }
 
     private void OnDeleteItem(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement fe && fe.DataContext is PlayerItem item)
         {
-            if (item.Query is not null) HistoryStore.RemoveSearch(item.Query);
-            else if (item.Track is not null) HistoryStore.RemovePlayed(item.Track.Id);
+            if (item.Query is not null) _history.RemoveSearch(item.Query);
+            else if (item.Track is not null) _history.RemovePlayed(item.Track.Id);
             RefreshList();
             e.Handled = true;
         }
@@ -798,14 +924,16 @@ public partial class MainWindow : Window
 
     private void OnRepeat(object sender, RoutedEventArgs e)
     {
-        if (_lastTrack is not null) { _queue.Clear(); _queueIndex = -1; _ = PlayTrackAsync(_lastTrack); }
+        if (_lastFile is not null) _ = PlayLocalFileAsync(_lastFile);
+        else if (_lastTrack is not null) StartQueue([_lastTrack], 0);
     }
 
     private void OnToggleLoop(object sender, RoutedEventArgs e)
     {
-        if (_local is null) return;
-        _local.Loop = !_local.Loop;
-        LoopBtn.Foreground = _local.Loop
+        var player = EnsurePlayer();
+        if (player is null) return;
+        player.Loop = !player.Loop;
+        LoopBtn.Foreground = player.Loop
             ? System.Windows.Media.Brushes.LightGreen
             : System.Windows.Media.Brushes.White;
     }
@@ -813,6 +941,7 @@ public partial class MainWindow : Window
     private void OnToggleResults(object sender, RoutedEventArgs e)
     {
         Results.Visibility = Results.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        _listHidden = Results.Visibility != Visibility.Visible;
         if (Results.Visibility == Visibility.Visible) RefreshList();
         UpdateResultsToggleText();
     }
@@ -855,12 +984,6 @@ public partial class MainWindow : Window
         _updatingVolumeUi = true;
         try
         {
-            if (level is null)
-            {
-                VolumeText.Text = "--%";
-                return;
-            }
-
             var percent = Math.Clamp(Math.Round(level.Value * 100), 0, 100);
             VolumeSlider.Value = percent;
             VolumeText.Text = $"{percent:0}%";

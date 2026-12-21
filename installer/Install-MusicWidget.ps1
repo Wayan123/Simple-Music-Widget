@@ -5,19 +5,25 @@ $appExe = 'MusicWidget.exe'
 $appDir = Join-Path $env:LOCALAPPDATA 'Programs\MusicWidget'
 $startMenuDir = [Environment]::GetFolderPath('Programs')
 $startupDir = [Environment]::GetFolderPath('Startup')
-$sourceDir = $PSScriptRoot
+$sourceDir = Join-Path $PSScriptRoot ([guid]::NewGuid().ToString('N'))
+try {
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [System.IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $PSScriptRoot 'payload.zip'), $sourceDir)
+  if (-not (Test-Path -LiteralPath (Join-Path $sourceDir $appExe) -PathType Leaf)) {
+    throw "Installer payload is missing $appExe"
+  }
 
-if (-not (Test-Path (Join-Path $sourceDir $appExe))) {
-  throw "Installer payload is missing $appExe"
+  $target = Join-Path $appDir $appExe
+  Get-Process MusicWidget -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -eq $target } | ForEach-Object {
+      $_.Kill()
+      if (!$_.WaitForExit(10000)) { throw 'Music Widget is still running.' }
+    }
+  New-Item -ItemType Directory -Force -Path $appDir | Out-Null
+  Get-ChildItem -LiteralPath $sourceDir -Force | Copy-Item -Destination $appDir -Recurse -Force
+} finally {
+  if (Test-Path -LiteralPath $sourceDir) { Remove-Item -LiteralPath $sourceDir -Recurse -Force }
 }
-
-Get-Process MusicWidget -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Milliseconds 300
-
-New-Item -ItemType Directory -Force -Path $appDir | Out-Null
-Get-ChildItem -Path $sourceDir -Force |
-  Where-Object { $_.Name -notin @('Install-MusicWidget.ps1', 'Uninstall-MusicWidget.ps1') } |
-  Copy-Item -Destination $appDir -Recurse -Force
 
 $ws = New-Object -ComObject WScript.Shell
 $startMenuShortcut = Join-Path $startMenuDir 'Music Widget.lnk'
