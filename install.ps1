@@ -6,19 +6,16 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 
-# Update komponen YouTube (best-effort) agar fitur tidak mati karena versi usang
-try {
-  Write-Host "Updating yt-dlp / ffmpeg (best-effort)..."
-  winget upgrade --id yt-dlp.yt-dlp -e --accept-source-agreements --accept-package-agreements 2>$null | Out-Null
-} catch { }
-
-Write-Host "Stopping old Music Widget process (if running)..."
-Get-Process MusicWidget -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Milliseconds 500
+$exe = Join-Path $root 'publish\MusicWidget.exe'
+Get-Process MusicWidget -ErrorAction SilentlyContinue |
+  Where-Object { $_.Path -eq $exe } | ForEach-Object {
+    $_.Kill()
+    if (!$_.WaitForExit(10000)) { throw 'Music Widget belum berhenti.' }
+  }
 
 Write-Host "Building (Release publish)..."
-dotnet publish -c Release -o "$root\publish" | Out-Null
-$exe = Join-Path $root 'publish\MusicWidget.exe'
+dotnet publish (Join-Path $root 'MusicWidget.csproj') -c Release -o "$root\publish"
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish gagal (exit $LASTEXITCODE)" }
 if (-not (Test-Path $exe)) { throw "Publish gagal: $exe tidak ditemukan" }
 
 $ws = New-Object -ComObject WScript.Shell

@@ -5,7 +5,9 @@
 # 🎵 Simple Music Widget
 
 **A tiny, futuristic now-playing overlay for Windows.**
-One widget controls *everything* — YouTube & Spotify in your browser, VLC, Windows Media Player, and more.
+Control media in Windows apps and browsers via SMTC, or open local files directly in VLC or mpv.
+
+**[Download Music Widget v1.5.0 for Windows x64 (Google Drive)](https://drive.google.com/file/d/107pF8593Yw2TPKaNXQNiBItn4YN_1B58/view?usp=sharing)** · 75.22 MB
 
 <img src="docs/music-widget-youtube-demo.gif" width="720" alt="English demo of live YouTube search, selecting a song, playback, volume, resizing, and hide/restore"/>
 
@@ -19,9 +21,9 @@ Social-video sources, English captions, and music attribution: [`videos/music-wi
 
 ## ✨ Why this widget?
 
-Most "now playing" widgets only work with one app. This one reads Windows **System Media Transport Controls (SMTC)** — the same layer the OS uses for its taskbar media flyout — so it shows and controls **whatever you're playing**, from any app, with a single tiny window. It also adds its own **built-in YouTube audio player** (search & play without opening a browser).
+Music Widget reads Windows **System Media Transport Controls (SMTC)** for compatible apps. It also controls VLC and mpv sessions launched from the widget, and has a built-in audio player for local files and YouTube.
 
-- 🪶 **Lightweight** — ~85 MB working set, single small `.exe`, no heavy frameworks.
+- **Native Windows widget** — WPF with a self-contained Windows x64 release.
 - 🌐 **Bilingual UI** — English by default with a compact `ID/EN` toggle saved between sessions.
 - 📰 **Auto-scrolling track text** — long titles and artist names scroll smoothly from right to left so the full text remains readable.
 - 🎛️ **Universal control** — prev / play-pause / next + live progress bar for any source.
@@ -48,11 +50,11 @@ Most "now playing" widgets only work with one app. This one reads Windows **Syst
 
 ## ▶️ Demo (how it works)
 
-1. **Play music anywhere** — YouTube in Chrome/Edge, Spotify, VLC, Windows Media Player. The widget pops up at the bottom-right with the title, artist, artwork, and working controls.
-2. **Open local media** — click the file button and choose common audio/video media (`mp3`, `mp4`, `mkv`, `webm`, `flac`, `ogg`, etc.). Video containers are played as audio.
+1. **Play music in an SMTC app** — for example, YouTube in Chrome or Edge. Available controls, artwork and timeline depend on what the player publishes. Players that only listen to global media keys, without publishing an SMTC session, cannot be detected.
+2. **Open local media** — click the file button. Choose **Built-in player** for audio only, or **Open with VLC** / **Open with mpv** for one or more files. Install the chosen player first; its executable must be registered in Windows App Paths or on PATH.
 3. **Search YouTube** — click 🔎, type a song, press Enter. Pick a result to play its audio right inside the widget (no browser).
 4. **Use volume safely** — click the volume icon only when needed, move the **Vol** slider, then hide it again for a compact widget.
-5. **Read long tracks** — long titles and artist names automatically marquee from right to left when they do not fit.
+5. **Read long tracks** — hover to read the full title or artist. Long text scrolls unless Windows animations are disabled.
 6. **Play all** — hit **▶ Play all** to queue the whole list; it auto-advances track to track.
 7. **History**: use **List** to show/hide the list and switch with **Results** / **History**. Results retains the latest completed search independently of history and autocomplete suggestions.
 8. **Repeat / Loop** — 🔁 replays the last track; the loop button repeats the current one endlessly.
@@ -60,6 +62,8 @@ Most "now playing" widgets only work with one app. This one reads Windows **Syst
 10. **Minimize / Expand**: use `_` to hide to the tray until you summon the widget again. The expand button widens the widget; toggling it again restores the previous width.
 11. **Switch language** — click the tiny `ID/EN` button to switch between English and Indonesian.
 12. **Delete** — click the small ✕ on any history row to remove it.
+
+**Direct playback:** Only a VLC or mpv window opened from the widget is controlled directly. Previous, play/pause, next and progress follow that player. Use its own volume and repeat controls. Hide and Minimize leave it running. Choose **Close external player**, switch playback source or exit the widget to close that session. Other player windows are not closed. VLC uses a temporary password-protected loopback HTTP endpoint; mpv uses a unique local named pipe. No permanent player configuration is required.
 
 Drag the left or right edge grip to resize horizontally. A minimum width keeps window and playback controls reachable, and the current monitor's work area bounds the width. Focus a grip and use Left/Right arrows for keyboard resizing. Search and volume panels still determine the height automatically.
 
@@ -85,11 +89,19 @@ winget install Microsoft.DotNet.SDK.8
 
 ### Recommended: Windows installer `.exe`
 
-Download `MusicWidgetSetup-*-win-x64.exe` from [**Releases**](https://github.com/Wayan123/Simple-Music-Widget/releases/latest), run it, then launch **Music Widget** from the Start Menu.
+Download [MusicWidgetSetup-1.5.0-win-x64.exe from Google Drive](https://drive.google.com/file/d/107pF8593Yw2TPKaNXQNiBItn4YN_1B58/view?usp=sharing). GitHub hosts the source code and [release notes](https://github.com/Wayan123/Simple-Music-Widget/releases/latest), not the installer. The automatic source archives are not Windows installers.
 
 Release installers are self-contained for Windows x64, so users do not need to install the .NET Desktop Runtime separately. The installer is per-user (no admin required), adds a Start Menu shortcut, supports uninstall from Windows Settings, and can optionally add Desktop/Startup shortcuts when built with Inno Setup.
 
-Verify downloads with the `SHA256SUMS.txt` file attached to each release.
+Google Drive may warn that it cannot scan the executable. Before running it, check the download in PowerShell:
+
+```powershell
+Get-FileHash "$HOME\Downloads\MusicWidgetSetup-1.5.0-win-x64.exe" -Algorithm SHA256
+```
+
+Expected SHA-256: `e9c90a7a1cb86ce5064cce5c8d6747c9468c2703ea3de0c96812a625a99af84e`
+
+If the hash differs, do not run the file. Otherwise, run the installer and open **Music Widget** from the Start Menu.
 
 > Note: builds are currently unsigned until a code-signing certificate is available, so Windows SmartScreen may show a warning.
 
@@ -101,7 +113,7 @@ cd Simple-Music-Widget
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
-`install.ps1` stops any old running widget first, builds the app, adds a **Startup** shortcut (auto-run at boot), a **Start Menu** shortcut (right-click → *Pin to taskbar*), and launches it.
+`install.ps1` stops only the widget running from this checkout's `publish` folder, builds the app, adds **Startup** and **Start Menu** shortcuts, and launches it. Manage `yt-dlp` and `ffmpeg` separately.
 
 ### Build release artifacts
 
@@ -130,9 +142,27 @@ For an interactive Windows session with SMTC and media playback available:
 powershell -NoProfile -File scripts/regression-window-controls.ps1 -IncludePlayback
 ```
 
-This additionally plays temporary synthetic silent WAV files in an owned player, checks track identity and volume across source changes, and cleans up its player/files. It briefly publishes a test SMTC session. Use `-Suite Window` or `-Suite Presentation` to select the offline suites, and `-SnapshotDirectory <path>` for screenshots containing only fixture data.
+This requires `ffmpeg`. It plays synthetic silent audio, checks track identity and volume across source changes, and replaces a track while FFmpeg is buffering. It briefly publishes a test SMTC session. Use `-Suite Window` or `-Suite Presentation` to select the offline suites, and `-SnapshotDirectory <path>` for screenshots containing only fixture data.
 
-### Unreleased fixes
+### Opt-in live checks (Windows desktop)
+
+Run `powershell -NoProfile -File scripts/regression-window-controls.ps1 -Suite YouTube` for a real search and muted playback of [Scott Buckley's Hiraeth](https://www.youtube.com/watch?v=XPZL2yFOeA8), pause/resume, and a switch to local audio. This contacts YouTube using `yt-dlp` and FFmpeg. An HTTP 403 can occur even when search works; check your installed extractor version.
+
+Use `-Suite Chrome` or `-Suite Edge` to compare the progress bar with a real audio element playing a temporary silent file in a disposable browser profile. `-Suite VLC` and `-Suite mpv` launch the selected player with silent WAV and tagged FLAC fixtures. They exercise direct controls, title, artist, progress, source changes and player exit without SMTC discovery. Run one suite at a time with other playback idle. None is part of the default offline checks.
+
+### Changes in v1.5.0
+
+- Open files directly in VLC or mpv without relying on SMTC.
+- Titles no longer wait for artwork. Local files use available music tags and fall back to the filename.
+- Long titles and artist names scroll at a steady speed without clipping the end of the text.
+
+- The progress bar uses the source duration rather than the length of a partially buffered MP3. A stream without a known duration does not display a false percentage.
+- External playback follows SMTC position and speed changes without counting time spent paused when the player reuses its last timestamp.
+- Editing a pending query cancels its search process. Suggestions appear as you type unless you explicitly hide the list.
+- Only tracks opened by the player enter played history. Repeat also works with the last local file.
+- Changing tracks during buffering cancels the old load. Skipping the final track returns control to external media.
+- Alt+F4 exits the widget. Use Hide or Minimize to keep playback running in the tray.
+- The fallback installer now includes the same runtime and language folders as the portable ZIP.
 
 - Minimize-to-tray no longer mixes native minimized state with hidden state, and media events cannot undo explicit Hide/Minimize.
 - Window actions use a full-width header; minimum width and bounded horizontal grips prevent clipped controls.
@@ -148,7 +178,7 @@ An already-running widget is not hot-reloaded by a build. Exit that instance thr
 
 ## 🧠 How it stays "one widget for all"
 
-It does **not** talk to YouTube/Spotify directly for control. It reads **SMTC** (`Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager`), the central layer every modern media app reports to. For its own YouTube player, `yt-dlp` resolves the audio stream and `ffmpeg` bridges it into a local file that WPF `MediaPlayer` plays (WPF can't open googlevideo URLs directly).
+Browser and music-app controls use **SMTC** (`Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager`) when the app publishes a session. Direct VLC and mpv playback takes precedence until that player closes. For built-in YouTube playback, `yt-dlp` resolves the audio stream and `ffmpeg` bridges it into a local file that WPF `MediaPlayer` plays.
 
 > ⚠️ Playing YouTube audio outside a browser is against YouTube's ToS and can break when YouTube changes. Keep `yt-dlp` and `ffmpeg` updated through your package manager, for example `winget upgrade yt-dlp.yt-dlp Gyan.FFmpeg`.
 
@@ -171,6 +201,7 @@ The app does not upload history to any service. YouTube search/playback uses you
 | File | Role |
 |------|------|
 | `MediaService.cs` | SMTC wrapper: read active session, snapshot, prev/play/next |
+| `DirectPlayer.cs`, `MpvPlayer.cs` | Direct VLC HTTP and mpv IPC sessions |
 | `LocalPlayer.cs` | MediaPlayer for local files & YouTube (ffmpeg bridge), loop, queue events |
 | `YouTubeService.cs` | yt-dlp search + audio-URL resolve; yt-dlp/ffmpeg path resolve |
 | `HistoryStore.cs` | JSON persistence for searches & played tracks |
@@ -178,28 +209,23 @@ The app does not upload history to any service. YouTube search/playback uses you
 | `TrayIcon.cs` | System-tray icon (hide / unhide / exit) |
 | `App.xaml.cs` | Single-instance entry point (summons running instance) |
 | `MainWindow.xaml(.cs)` | UI overlay, search/history, queue, repeat/loop, auto show-hide |
-| `install.ps1` | Developer publish + Startup/Start-Menu shortcuts + yt-dlp update |
+| `install.ps1` | Developer publish + Startup/Start-Menu shortcuts |
 | `scripts/build-installer.ps1` | Release artifact builder: portable ZIP + installer `.exe` |
 | `scripts/regression-window-controls.ps1` | Isolated WPF/native window and presentation regression runner; optional real playback smoke |
 | `tests/MusicWidget.Regression.csproj` | Windows regression executable with synthetic fixtures and no personal singleton interaction |
 | `installer/MusicWidget.iss` | Inno Setup installer definition |
 | `.github/workflows/ci.yml` | PR/main build and publish smoke test |
-| `.github/workflows/windows-release.yml` | CI workflow for installer artifacts and tag releases |
 | `make_icon.py` | Generates the futuristic 3D icon |
 
 ---
 
 ## 📦 Releasing a new version (maintainer)
 
-1. Bump `<Version>` in `MusicWidget.csproj`.
-2. Open a PR and verify CI passes.
-3. Merge, tag, and push. The tag must match the project version:
-   ```powershell
-   git tag -a vX.Y.Z -m "vX.Y.Z"
-   git push origin vX.Y.Z
-   ```
-4. GitHub Actions builds `MusicWidgetSetup-*-win-x64.exe`, the portable ZIP, and `SHA256SUMS.txt`, then attaches them to the GitHub Release.
-5. Running widgets detect the new release and show a tray notification.
+1. Bump `<Version>` in `MusicWidget.csproj`, run the regression suite and [build the Windows packages locally](#build-release-artifacts).
+2. Upload only the new installer to Google Drive. Give anyone with the link **Viewer** access. Keep a separate file for each version so older links still match their checksums.
+3. Download without signing in and compare the SHA-256 with the local `dist/` checksum. Update the download links, size, filename, hash and change notes in this README before merging to `main`.
+4. Tag the verified `main` commit with the matching `vX.Y.Z` version. Publish a GitHub Release with the Google Drive link, filename and SHA-256 in its notes. Do not attach files or upload installer artifacts to Actions.
+5. Mark the release as **Latest** so installed widgets can find it and open the notes from the update notification.
 
 ---
 

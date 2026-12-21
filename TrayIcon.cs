@@ -50,5 +50,11 @@ public sealed class TrayIcon : IDisposable
         return SystemIcons.Application;
     }
 
-    public void Dispose() { _icon.Visible = false; _icon.Dispose(); }
+    public void Dispose()
+    {
+        _icon.Visible = false;
+        _icon.ContextMenuStrip?.Dispose();
+        _icon.Icon?.Dispose();
+        _icon.Dispose();
+    }
 }

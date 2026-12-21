@@ -30,10 +30,12 @@ public sealed class LocalPlayer : IDisposable
         "Video dengan audio|*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.avi;*.wmv;*.3gp;*.3g2|" +
         "Semua file|*.*";
 
-    private readonly MediaPlayer _player = new();
+    private MediaPlayer? _player;
+    private double _volume = 1;
     private readonly SystemMediaTransportControls _smtc;
     private Process? _ffmpeg;
     private string? _tempMedia;
+    private TimeSpan? _sourceDuration;
     private bool _isPlaying;
     private int _sourceGeneration;
 
@@ -41,19 +43,25 @@ public sealed class LocalPlayer : IDisposable
     public bool Loop { get; set; }
 
     public bool IsPlaying => _isPlaying;
-    public TimeSpan Position => _player.Position;
-    public TimeSpan Duration => _player.NaturalDuration.HasTimeSpan
-        ? _player.NaturalDuration.TimeSpan
-        : TimeSpan.Zero;
+    public TimeSpan Position => _player?.Position ?? TimeSpan.Zero;
+    // WPF estimates a growing MP3's length from the bytes available when it opens.
+    public TimeSpan Duration => _sourceDuration ??
+        (_player?.NaturalDuration is { HasTimeSpan: true } duration ? duration.TimeSpan : TimeSpan.Zero);
 
     public double Volume
     {
-        get => _player.Volume;
-        set => _player.Volume = Math.Clamp(value, 0, 1);
+        get => _player?.Volume ?? _volume;
+        set
+        {
+            _volume = Math.Clamp(value, 0, 1);
+            if (_player is not null) _player.Volume = _volume;
+        }
     }
 
     /// <summary>Raised on the UI thread when a track finishes (and Loop is off).</summary>
     public event Action? Ended;
+    public event Action? Opened;
+    public event Action? PreviousRequested;
 
     /// <summary>Raised when WPF MediaPlayer rejects a file or stream.</summary>
     public event Action<string>? Failed;
@@ -61,28 +69,24 @@ public sealed class LocalPlayer : IDisposable
     public LocalPlayer(IntPtr hwnd)
     {
         _smtc = SystemMediaTransportControlsInterop.GetForWindow(hwnd);
-        _smtc.IsEnabled = true;
+        _smtc.IsEnabled = false;
         _smtc.IsPlayEnabled = true;
         _smtc.IsPauseEnabled = true;
         _smtc.IsNextEnabled = true;
         _smtc.IsPreviousEnabled = true;
         _smtc.PlaybackStatus = MediaPlaybackStatus.Closed;
         _smtc.ButtonPressed += OnButtonPressed;
-        _player.MediaEnded += OnMediaEnded;
-        _player.MediaFailed += OnMediaFailed;
-        _player.Volume = 1.0;
+    }
+
+    private void OnMediaOpened(object? sender, EventArgs e)
+    {
+        if (sender == _player) Opened?.Invoke();
     }
 
     private void OnMediaEnded(object? sender, EventArgs e)
     {
-        if (Loop)
-        {
-            _player.Position = TimeSpan.Zero;
-            _player.Play();
-            _isPlaying = true;
-            _smtc.PlaybackStatus = MediaPlaybackStatus.Playing;
-            return;
-        }
+        if (sender != _player) return;
+        if (Loop) { Restart(); return; }
 
         _isPlaying = false;
         _smtc.PlaybackStatus = MediaPlaybackStatus.Stopped;
@@ -91,9 +95,9 @@ public sealed class LocalPlayer : IDisposable
 
     private void OnMediaFailed(object? sender, ExceptionEventArgs e)
     {
+        if (sender != _player) return;
         var message = e.ErrorException?.Message ?? "Media format cannot be played";
-        StopCurrentSource();
-        _smtc.PlaybackStatus = MediaPlaybackStatus.Stopped;
+        Stop();
         Failed?.Invoke(message);
     }
 
@@ -102,28 +106,30 @@ public sealed class LocalPlayer : IDisposable
         if (!File.Exists(path)) throw new FileNotFoundException("File not found", path);
 
         var title = Path.GetFileNameWithoutExtension(path);
-        var ext = Path.GetExtension(path).ToLowerInvariant();
+        var ext = Path.GetExtension(path);
         if (DirectExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase))
         {
             Play(path, title, "Local file");
             return;
         }
 
-        // For FLAC/OGG/OPUS and video containers, ffmpeg extracts/transcodes audio.
+        Stop();
+        var generation = _sourceGeneration;
         try
         {
             await PlayViaFfmpegAsync(path, title, "Local file", isRemote: false);
         }
-        catch when (SupportedExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase))
+        catch (Exception ex) when (generation == _sourceGeneration &&
+            ex is FileNotFoundException or InvalidOperationException or TimeoutException &&
+            SupportedExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase))
         {
-            // Last-resort native attempt: useful if ffmpeg is unavailable but Windows has codecs.
             Play(path, title, "Local file");
         }
     }
 
     public void Play(string path, string? title = null, string? artist = null)
     {
-        StartNewSource();
+        Stop();
         OpenMedia(path, title ?? Path.GetFileNameWithoutExtension(path), artist ?? "Local file");
     }
 
@@ -132,8 +138,12 @@ public sealed class LocalPlayer : IDisposable
     /// growing local file which MediaPlayer plays progressively after a short buffer.
     /// WPF MediaPlayer cannot open googlevideo URLs directly, so ffmpeg is the bridge.
     /// </summary>
-    public Task PlayStreamAsync(string streamUrl, string title, string artist) =>
-        PlayViaFfmpegAsync(streamUrl, title, artist, isRemote: true);
+    public Task PlayStreamAsync(string streamUrl, TimeSpan duration, string title, string artist)
+    {
+        Stop();
+        _sourceDuration = duration;
+        return PlayViaFfmpegAsync(streamUrl, title, artist, isRemote: true);
+    }
 
     public void TogglePlayPause()
     {
@@ -143,6 +153,7 @@ public sealed class LocalPlayer : IDisposable
 
     public void Pause()
     {
+        if (_player is null) return;
         _player.Pause();
         _isPlaying = false;
         _smtc.PlaybackStatus = MediaPlaybackStatus.Paused;
@@ -150,6 +161,7 @@ public sealed class LocalPlayer : IDisposable
 
     public void PlayCurrent()
     {
+        if (_player is null) return;
         _player.Play();
         _isPlaying = true;
         _smtc.PlaybackStatus = MediaPlaybackStatus.Playing;
@@ -157,20 +169,32 @@ public sealed class LocalPlayer : IDisposable
 
     public void Restart()
     {
+        if (_player is null) return;
         _player.Position = TimeSpan.Zero;
         PlayCurrent();
     }
 
     public void Stop()
     {
-        StopCurrentSource();
-        _smtc.PlaybackStatus = MediaPlaybackStatus.Stopped;
+        _sourceGeneration++;
         _isPlaying = false;
+        _sourceDuration = null;
+        if (_player is not null)
+        {
+            _player.MediaOpened -= OnMediaOpened;
+            _player.MediaEnded -= OnMediaEnded;
+            _player.MediaFailed -= OnMediaFailed;
+            _player.Close();
+            _player = null;
+            _smtc.PlaybackStatus = MediaPlaybackStatus.Stopped;
+            _smtc.IsEnabled = false;
+        }
+        ReleaseFfmpeg();
     }
 
     private async Task PlayViaFfmpegAsync(string input, string title, string artist, bool isRemote)
     {
-        var generation = StartNewSource();
+        var generation = _sourceGeneration;
 
         var ffmpeg = YouTubeService.ResolveFfmpeg();
         var temp = Path.Combine(Path.GetTempPath(), "mw_" + Guid.NewGuid().ToString("N") + ".mp3");
@@ -182,11 +206,11 @@ public sealed class LocalPlayer : IDisposable
             CreateNoWindow = true
         };
 
-        foreach (var a in new[] { "-y", "-nostdin", "-loglevel", "error", "-i", input,
+        foreach (var a in new[] { "-y", "-nostdin", "-hide_banner", "-nostats", "-loglevel", isRemote ? "error" : "info", "-i", input,
                                   "-vn", "-map", "0:a:0", "-c:a", "libmp3lame", "-q:a", "4", temp })
             psi.ArgumentList.Add(a);
 
-        var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+        var proc = new Process { StartInfo = psi };
         try
         {
             if (!proc.Start()) throw new InvalidOperationException("ffmpeg failed to start");
@@ -199,47 +223,68 @@ public sealed class LocalPlayer : IDisposable
 
         _ffmpeg = proc;
         _tempMedia = temp;
-        var stderrTask = proc.StandardError.ReadToEndAsync();
+        var error = ReadFfmpegOutputAsync(proc.StandardError, generation, isRemote);
         var minBytes = isRemote ? 96 * 1024 : 32 * 1024;
-
-        for (int i = 0; i < 80; i++)
+        var started = Stopwatch.StartNew();
+        try
         {
-            if (File.Exists(temp) && new FileInfo(temp).Length >= minBytes)
+            while (generation == _sourceGeneration)
             {
-                if (!IsCurrentSource(generation)) { CleanupFfmpegProcess(proc, temp, generation); return; }
-                OpenMedia(temp, title, artist);
-                return;
-            }
-
-            if (proc.HasExited)
-            {
-                if (File.Exists(temp) && new FileInfo(temp).Length > 0)
+                var exited = proc.HasExited;
+                var file = new FileInfo(temp);
+                if (exited && (proc.ExitCode != 0 || !file.Exists || file.Length == 0))
                 {
-                    if (!IsCurrentSource(generation)) { CleanupFfmpegProcess(proc, temp, generation); return; }
+                    var message = await error;
+                    if (generation != _sourceGeneration) return;
+                    throw new InvalidOperationException(message);
+                }
+                if (exited || (file.Exists && file.Length >= minBytes))
+                {
                     OpenMedia(temp, title, artist);
                     return;
                 }
-
-                var err = await stderrTask.WaitAsync(TimeSpan.FromSeconds(1));
-                CleanupFfmpegProcess(proc, temp, generation);
-                if (!IsCurrentSource(generation)) return;
-                throw new InvalidOperationException(CleanFfmpegError(err));
+                if (started.Elapsed >= TimeSpan.FromSeconds(12))
+                    throw new TimeoutException("ffmpeg buffering took too long; try another file or update ffmpeg");
+                await Task.Delay(150);
             }
-
-            await Task.Delay(150);
         }
+        catch
+        {
+            if (generation == _sourceGeneration) ReleaseFfmpeg();
+            throw;
+        }
+    }
 
-        CleanupFfmpegProcess(proc, temp, generation);
-        if (!IsCurrentSource(generation)) return;
-        throw new TimeoutException("ffmpeg buffering took too long; try another file or update ffmpeg");
+    private async Task<string> ReadFfmpegOutputAsync(StreamReader reader, int generation, bool isRemote)
+    {
+        var last = "ffmpeg could not read audio from this media";
+        using (reader)
+        {
+            while (await reader.ReadLineAsync() is { } line)
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                last = line;
+                // Local containers expose their total length in the input header, before encoding.
+                const string prefix = "  Duration: ";
+                if (!isRemote && generation == _sourceGeneration && line.StartsWith(prefix, StringComparison.Ordinal)
+                    && line.IndexOf(',') is var end && end > prefix.Length
+                    && TimeSpan.TryParse(line.AsSpan(prefix.Length, end - prefix.Length),
+                        System.Globalization.CultureInfo.InvariantCulture, out var duration) && duration > TimeSpan.Zero)
+                    _sourceDuration = duration;
+            }
+        }
+        return last;
     }
 
     private void OpenMedia(string path, string title, string artist)
     {
+        _player = new MediaPlayer { Volume = _volume };
+        _player.MediaOpened += OnMediaOpened;
+        _player.MediaEnded += OnMediaEnded;
+        _player.MediaFailed += OnMediaFailed;
         _player.Open(new Uri(path));
-        _player.Play();
-        _isPlaying = true;
-        _smtc.PlaybackStatus = MediaPlaybackStatus.Playing;
+        _smtc.IsEnabled = true;
+        PlayCurrent();
 
         var updater = _smtc.DisplayUpdater;
         updater.Type = MediaPlaybackType.Music;
@@ -248,66 +293,45 @@ public sealed class LocalPlayer : IDisposable
         updater.Update();
     }
 
-    private static string CleanFfmpegError(string stderr)
+    private void ReleaseFfmpeg()
     {
-        if (string.IsNullOrWhiteSpace(stderr)) return "ffmpeg could not read audio from this media";
-        var lines = stderr.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-        return lines.Length == 0 ? "ffmpeg could not read audio from this media" : lines[^1];
-    }
-
-    private int StartNewSource()
-    {
-        StopCurrentSource();
-        return _sourceGeneration;
-    }
-
-    private bool IsCurrentSource(int generation) => generation == _sourceGeneration;
-
-    private void CleanupFfmpegProcess(Process proc, string temp, int generation)
-    {
-        try { if (!proc.HasExited) proc.Kill(true); } catch { }
-        try { proc.WaitForExit(1000); } catch { }
-        try { proc.Dispose(); } catch { }
-        try { if (File.Exists(temp)) File.Delete(temp); } catch { }
-
-        if (IsCurrentSource(generation))
-        {
-            if (ReferenceEquals(_ffmpeg, proc)) _ffmpeg = null;
-            if (string.Equals(_tempMedia, temp, StringComparison.OrdinalIgnoreCase)) _tempMedia = null;
-            _isPlaying = false;
-        }
-    }
-
-    private void StopCurrentSource()
-    {
-        _sourceGeneration++;
+        if (_ffmpeg is null) return;
         var proc = _ffmpeg;
-        var temp = _tempMedia;
+        var path = _tempMedia!;
         _ffmpeg = null;
         _tempMedia = null;
-        // WPF Close resets Volume to 0.5; source changes must preserve the user's level.
-        var volume = _player.Volume;
-        _player.Close();
-        _player.Volume = volume;
-        _isPlaying = false;
+        _ = CleanupAsync(proc, path);
+    }
 
-        if (proc is not null)
+    private static async Task CleanupAsync(Process proc, string path)
+    {
+        using (proc)
         {
-            try { if (!proc.HasExited) proc.Kill(true); } catch { }
-            try { proc.WaitForExit(1000); } catch { }
-            try { proc.Dispose(); } catch { }
+            try
+            {
+                if (!proc.HasExited)
+                {
+                    proc.Kill();
+                    await proc.WaitForExitAsync().ConfigureAwait(false);
+                }
+            }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception ex) { Trace.WriteLine(ex.Message); }
         }
-
-        if (temp is not null)
-            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+        try { File.Delete(path); }
+        catch (IOException ex) { Trace.WriteLine(ex.Message); }
+        catch (UnauthorizedAccessException ex) { Trace.WriteLine(ex.Message); }
     }
 
     private void OnButtonPressed(SystemMediaTransportControls sender,
                                  SystemMediaTransportControlsButtonPressedEventArgs args)
     {
-        System.Windows.Application.Current?.Dispatcher.Invoke(() =>
+        var generation = _sourceGeneration;
+        var button = args.Button;
+        System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
         {
-            switch (args.Button)
+            if (generation != _sourceGeneration || _player is null) return;
+            switch (button)
             {
                 case SystemMediaTransportControlsButton.Play:
                     PlayCurrent();
@@ -319,7 +343,7 @@ public sealed class LocalPlayer : IDisposable
                     Ended?.Invoke();
                     break;
                 case SystemMediaTransportControlsButton.Previous:
-                    Restart();
+                    PreviousRequested?.Invoke();
                     break;
             }
         });
@@ -328,9 +352,6 @@ public sealed class LocalPlayer : IDisposable
     public void Dispose()
     {
         _smtc.ButtonPressed -= OnButtonPressed;
-        _player.MediaEnded -= OnMediaEnded;
-        _player.MediaFailed -= OnMediaFailed;
-        StopCurrentSource();
-        _player.Close();
+        Stop();
     }
 }

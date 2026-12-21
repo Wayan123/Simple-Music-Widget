@@ -24,6 +24,9 @@
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bg" Property="Opacity" Value="0.4"/>
+                            </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="bg" Property="Background" Value="#22FFFFFF"/>
                             </Trigger>
@@ -125,7 +128,16 @@
                         <Button x:Name="SearchBtn" Style="{StaticResource IconBtn}" Content="&#xE721;"
                                 ToolTip="Search YouTube" Click="OnToggleSearch"/>
                         <Button x:Name="OpenBtn" Style="{StaticResource IconBtn}" Content="&#xE8E5;"
-                                ToolTip="Open local media file" Click="OnOpenFile"/>
+                                ToolTip="Open local media file" Click="OnOpenFile">
+                            <Button.ContextMenu>
+                                <ContextMenu FontFamily="Segoe UI">
+                                    <MenuItem x:Name="OpenBuiltIn" Click="OnChoosePlayer"/>
+                                    <MenuItem x:Name="OpenVlc" Click="OnChoosePlayer"/>
+                                    <MenuItem x:Name="OpenMpv" Click="OnChoosePlayer"/>
+                                    <MenuItem x:Name="ClosePlayer" Visibility="Collapsed" Click="OnClosePlayer"/>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
                         <Button x:Name="MinimizeBtn" AutomationProperties.AutomationId="MinimizeBtn"
                                 Style="{StaticResource IconBtn}" Content="&#xE921;"
                                 ToolTip="Minimize" Click="OnMinimize"/>
@@ -170,24 +182,29 @@
 
                 <!-- Title + artist (auto-marquee when text overflows) -->
                 <StackPanel Grid.Row="0">
-                    <Border x:Name="TitleViewport" ClipToBounds="True" Height="20">
-                        <TextBlock x:Name="TitleText" Text="No media playing"
-                                   Foreground="#F5F5F5" FontSize="14" FontWeight="SemiBold"
-                                   TextWrapping="NoWrap" HorizontalAlignment="Left">
-                            <TextBlock.RenderTransform>
+                    <Canvas x:Name="TitleViewport" ClipToBounds="True" Height="22" Background="Transparent"
+                            ToolTip="{Binding Text, ElementName=TitleText}">
+                        <StackPanel Orientation="Horizontal" TextElement.Foreground="#F5F5F5"
+                                    TextElement.FontSize="14" TextElement.FontWeight="SemiBold">
+                            <StackPanel.RenderTransform>
                                 <TranslateTransform x:Name="TitleTransform"/>
-                            </TextBlock.RenderTransform>
-                        </TextBlock>
-                    </Border>
-                    <Border x:Name="ArtistViewport" ClipToBounds="True" Height="17">
-                        <TextBlock x:Name="ArtistText" Text=""
-                                   Foreground="#B5B5B5" FontSize="12"
-                                   TextWrapping="NoWrap" HorizontalAlignment="Left">
-                            <TextBlock.RenderTransform>
+                            </StackPanel.RenderTransform>
+                            <TextBlock x:Name="TitleText" Text="No media playing" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                            <TextBlock x:Name="TitleCopy" Margin="30,0,0,0" Visibility="Collapsed"
+                                       Text="{Binding Text, ElementName=TitleText}" IsHitTestVisible="False"/>
+                        </StackPanel>
+                    </Canvas>
+                    <Canvas x:Name="ArtistViewport" ClipToBounds="True" Height="19" Background="Transparent"
+                            ToolTip="{Binding Text, ElementName=ArtistText}">
+                        <StackPanel Orientation="Horizontal" TextElement.Foreground="#B5B5B5" TextElement.FontSize="12">
+                            <StackPanel.RenderTransform>
                                 <TranslateTransform x:Name="ArtistTransform"/>
-                            </TextBlock.RenderTransform>
-                        </TextBlock>
-                    </Border>
+                            </StackPanel.RenderTransform>
+                            <TextBlock x:Name="ArtistText" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                            <TextBlock x:Name="ArtistCopy" Margin="30,0,0,0" Visibility="Collapsed"
+                                       Text="{Binding Text, ElementName=ArtistText}" IsHitTestVisible="False"/>
+                        </StackPanel>
+                    </Canvas>
                 </StackPanel>
 
                 <!-- Progress + controls -->

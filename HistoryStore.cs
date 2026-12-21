@@ -6,64 +6,85 @@ using System.Text.Json;
 
 namespace MusicWidget;
 
-/// <summary>Lightweight JSON persistence for YouTube search queries and played tracks.</summary>
-public static class HistoryStore
+public sealed class HistoryStore
 {
     private const int Max = 50;
-    private static readonly string Dir =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MusicWidget");
-    private static readonly string SearchFile = Path.Combine(Dir, "searches.json");
-    private static readonly string PlayedFile = Path.Combine(Dir, "played.json");
+    private readonly string _searchFile;
+    private readonly string _playedFile;
+    public string DirectoryPath { get; }
+    public List<string> Searches { get; }
+    public List<YtResult> Played { get; }
 
-    public static List<string> Searches { get; private set; } = Load<List<string>>(SearchFile) ?? new();
-    public static List<YtResult> Played { get; private set; } = Load<List<YtResult>>(PlayedFile) ?? new();
+    public HistoryStore(string directory)
+    {
+        DirectoryPath = directory;
+        _searchFile = Path.Combine(directory, "searches.json");
+        _playedFile = Path.Combine(directory, "played.json");
+        Searches = Load<string>(_searchFile).Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Take(Max).ToList();
+        Played = Load<YtResult>(_playedFile).Where(t => t is not null && !string.IsNullOrWhiteSpace(t.Id)
+            && !string.IsNullOrWhiteSpace(t.Title)).DistinctBy(t => t.Id).Take(Max).ToList();
+    }
 
-    public static void AddSearch(string query)
+    public void AddSearch(string query)
     {
         query = query.Trim();
-        if (query.Length == 0) return;
+        if (query.Length == 0 || Searches.FirstOrDefault() == query) return;
         Searches.RemoveAll(s => s.Equals(query, StringComparison.OrdinalIgnoreCase));
         Searches.Insert(0, query);
-        if (Searches.Count > Max) Searches.RemoveRange(Max, Searches.Count - Max);
-        Save(SearchFile, Searches);
+        if (Searches.Count > Max) Searches.RemoveAt(Max);
+        Save(_searchFile, Searches);
     }
 
-    public static void AddPlayed(YtResult track)
+    public void AddPlayed(YtResult track)
     {
+        if (Played.FirstOrDefault() == track) return;
         Played.RemoveAll(t => t.Id == track.Id);
         Played.Insert(0, track);
-        if (Played.Count > Max) Played.RemoveRange(Max, Played.Count - Max);
-        Save(PlayedFile, Played);
+        if (Played.Count > Max) Played.RemoveAt(Max);
+        Save(_playedFile, Played);
     }
 
-    public static void RemoveSearch(string query)
+    public void RemoveSearch(string query)
     {
-        Searches.RemoveAll(s => s.Equals(query, StringComparison.OrdinalIgnoreCase));
-        Save(SearchFile, Searches);
+        if (Searches.RemoveAll(s => s.Equals(query, StringComparison.OrdinalIgnoreCase)) > 0)
+            Save(_searchFile, Searches);
     }
 
-    public static void RemovePlayed(string id)
+    public void RemovePlayed(string id)
     {
-        Played.RemoveAll(t => t.Id == id);
-        Save(PlayedFile, Played);
+        if (Played.RemoveAll(t => t.Id == id) > 0) Save(_playedFile, Played);
     }
 
-    public static IEnumerable<string> MatchSearches(string prefix) =>
+    public IEnumerable<string> MatchSearches(string prefix) =>
         Searches.Where(s => s.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
-    private static T? Load<T>(string path)
+    private static List<T> Load<T>(string path)
     {
-        try { return File.Exists(path) ? JsonSerializer.Deserialize<T>(File.ReadAllText(path)) : default; }
-        catch { return default; }
-    }
-
-    private static void Save<T>(string path, T data)
-    {
+        if (!File.Exists(path)) return [];
         try
         {
-            Directory.CreateDirectory(Dir);
-            File.WriteAllText(path, JsonSerializer.Serialize(data));
+            using var file = File.OpenRead(path);
+            return JsonSerializer.Deserialize<List<T>>(file) ?? [];
         }
-        catch { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return []; }
+    }
+
+    private void Save<T>(string path, List<T> data)
+    {
+        var temp = path + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            using (var file = File.Create(temp)) JsonSerializer.Serialize(file, data);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Trace.WriteLine($"Could not save history: {ex.GetType().Name}");
+            try { File.Delete(temp); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 }

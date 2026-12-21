@@ -1,7 +1,6 @@
 using System;
 using System.Threading;
 using System.Windows;
-using System.Windows.Threading;
 
 namespace MusicWidget;
 
@@ -11,46 +10,33 @@ public partial class App : Application
     private const string ShowEventName = "MusicWidget.Show.v1";
     private Mutex? _mutex;
     private EventWaitHandle? _showEvent;
-    private bool _ownsMutex;
+    private RegisteredWaitHandle? _listener;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-
-        _mutex = new Mutex(initiallyOwned: true, MutexName, out bool isNew);
         _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
-        _ownsMutex = isNew;
-
+        _mutex = new Mutex(initiallyOwned: false, MutexName, out bool isNew);
         if (!isNew)
         {
-            // Another instance is already running: ask it to show, then exit.
             _showEvent.Set();
             Shutdown();
             return;
         }
 
         var window = new MainWindow();
-
-        // Background thread waits for "show" signals from future launches.
-        var listener = new Thread(() =>
+        ShutdownMode = ShutdownMode.OnMainWindowClose;
+        _listener = ThreadPool.RegisterWaitForSingleObject(_showEvent, (_, _) =>
         {
-            while (true)
-            {
-                _showEvent.WaitOne();
-                Dispatcher.Invoke(() => window.SummonFromTray());
-            }
-        })
-        { IsBackground = true };
-        listener.Start();
-
-        // We manage visibility ourselves; don't quit when the window hides.
-        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            Dispatcher.InvokeAsync(window.SummonFromTray);
+        }, null, Timeout.Infinite, executeOnlyOnce: false);
         window.Show();
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
-        if (_ownsMutex) { try { _mutex?.ReleaseMutex(); } catch { } }
+        _listener?.Unregister(null);
+        _showEvent?.Dispose();
         _mutex?.Dispose();
         base.OnExit(e);
     }

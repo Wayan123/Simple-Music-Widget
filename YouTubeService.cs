@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace MusicWidget;
@@ -13,81 +15,50 @@ public record YtResult(string Title, string Id, string? ThumbnailUrl = null)
     public override string ToString() => Title;
 }
 
-/// <summary>
-/// Thin wrapper over yt-dlp: search YouTube and resolve a direct audio stream URL.
-/// No download, no browser. Requires yt-dlp on PATH or installed via winget.
-/// </summary>
 public static class YouTubeService
 {
     private static string? _ytdlp;
     private static string? _ffmpeg;
 
-    public static string ResolveFfmpeg()
+    public static string ResolveFfmpeg() => _ffmpeg ??= ResolveTool("ffmpeg.exe");
+
+    private static string ResolveTool(string name)
     {
-        if (_ffmpeg is not null) return _ffmpeg;
-        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+        foreach (var entry in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
         {
-            try
-            {
-                var c = Path.Combine(dir.Trim(), "ffmpeg.exe");
-                if (File.Exists(c)) return _ffmpeg = c;
-            }
-            catch { }
+            var dir = entry.Trim().Trim('"');
+            if (!Path.IsPathFullyQualified(dir)) continue;
+            var candidate = Path.Combine(dir, name);
+            if (File.Exists(candidate)) return candidate;
         }
-        var pkgs = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Microsoft", "WinGet", "Packages");
-        if (Directory.Exists(pkgs))
+        var winget = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Microsoft", "WinGet");
+        var link = Path.Combine(winget, "Links", name);
+        if (File.Exists(link)) return link;
+        var packages = Path.Combine(winget, "Packages");
+        if (Directory.Exists(packages))
         {
-            foreach (var f in Directory.EnumerateFiles(pkgs, "ffmpeg.exe", SearchOption.AllDirectories))
-                return _ffmpeg = f;
+            var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint };
+            foreach (var file in Directory.EnumerateFiles(packages, name, options)) return file;
         }
-        return _ffmpeg = "ffmpeg.exe";
+        throw new FileNotFoundException($"{name} was not found on PATH or in WinGet");
     }
 
-    private static string ResolveYtDlp()
+    public static async Task<List<YtResult>> SearchAsync(string query, int max = 6, CancellationToken cancellationToken = default)
     {
-        if (_ytdlp is not null) return _ytdlp;
-
-        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
-        {
-            try
-            {
-                var c = Path.Combine(dir.Trim(), "yt-dlp.exe");
-                if (File.Exists(c)) return _ytdlp = c;
-            }
-            catch { }
-        }
-
-        var pkgs = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Microsoft", "WinGet", "Packages");
-        if (Directory.Exists(pkgs))
-        {
-            foreach (var f in Directory.EnumerateFiles(pkgs, "yt-dlp.exe", SearchOption.AllDirectories))
-                return _ytdlp = f;
-        }
-        return _ytdlp = "yt-dlp.exe";
-    }
-
-    public static async Task<List<YtResult>> SearchAsync(string query, int max = 6)
-    {
-        var lines = await RunAsync(new[]
-        {
-            "--no-warnings", "--flat-playlist", "--print", "%(title)s|%(id)s|%(thumbnail)s",
-            $"ytsearch{max}:{query}"
-        });
-
+        var lines = await RunAsync([
+            "--flat-playlist", "--print", "%(title)s|%(id)s|%(thumbnail)s", $"ytsearch{max}:{query}"
+        ], cancellationToken);
         var list = new List<YtResult>();
-        foreach (var l in lines)
+        foreach (var line in lines)
         {
-            var last = l.LastIndexOf('|');
-            var prev = last > 0 ? l.LastIndexOf('|', last - 1) : -1;
-            if (prev <= 0 || last <= prev) continue;
-
-            var title = l[..prev].Trim();
-            var id = l[(prev + 1)..last].Trim();
-            var thumb = l[(last + 1)..].Trim();
+            var last = line.LastIndexOf('|');
+            var prev = last > 0 ? line.LastIndexOf('|', last - 1) : -1;
+            if (prev <= 0) continue;
+            var title = line[..prev].Trim();
+            var id = line[(prev + 1)..last].Trim();
+            var thumb = line[(last + 1)..].Trim();
             if (title.Length == 0 || id.Length == 0) continue;
             if (thumb.Length == 0 || thumb.Equals("NA", StringComparison.OrdinalIgnoreCase)) thumb = null;
             list.Add(new YtResult(title, id, thumb));
@@ -95,21 +66,30 @@ public static class YouTubeService
         return list;
     }
 
-    public static async Task<string?> GetAudioUrlAsync(string videoId)
+    public static async Task<(string Url, TimeSpan Duration)> ResolveAudioAsync(
+        string videoId, CancellationToken cancellationToken = default)
     {
-        var lines = await RunAsync(new[]
-        {
-            "--no-warnings", "-f", "bestaudio[ext=m4a]/bestaudio", "--get-url",
-            $"https://www.youtube.com/watch?v={videoId}"
-        });
-        return lines.Count > 0 ? lines[0] : null;
+        var lines = await RunAsync([
+            "--no-playlist", "--check-formats", "-f", "bestaudio[ext=m4a]/bestaudio", "--print", "%(duration)s|%(urls)s",
+            $"https://www.youtube.com/watch?v={Uri.EscapeDataString(videoId)}"
+        ], cancellationToken);
+        var line = lines.Length > 0 ? lines[0] : "";
+        var separator = line.IndexOf('|');
+        var address = line[(separator + 1)..];
+        if (separator < 0 || !Uri.TryCreate(address, UriKind.Absolute, out var url) || url.Scheme is not ("https" or "http"))
+            throw new InvalidOperationException("yt-dlp returned an invalid stream URL");
+        var duration = double.TryParse(line.AsSpan(0, separator), NumberStyles.Float, CultureInfo.InvariantCulture,
+            out var seconds) && seconds > 0 && seconds < TimeSpan.MaxValue.TotalSeconds
+            ? TimeSpan.FromSeconds(seconds) : TimeSpan.Zero;
+        return (address, duration);
     }
 
-    private static async Task<List<string>> RunAsync(string[] args, int timeoutSeconds = 45)
+    private static async Task<string[]> RunAsync(string[] args, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var psi = new ProcessStartInfo
         {
-            FileName = ResolveYtDlp(),
+            FileName = _ytdlp ??= ResolveTool("yt-dlp.exe"),
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -117,44 +97,50 @@ public static class YouTubeService
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8
         };
-        foreach (var a in args) psi.ArgumentList.Add(a);
+        psi.ArgumentList.Add("--ignore-config");
+        psi.ArgumentList.Add("--no-warnings");
+        psi.ArgumentList.Add("--encoding");
+        psi.ArgumentList.Add("utf-8");
+        foreach (var arg in args) psi.ArgumentList.Add(arg);
 
         using var proc = new Process { StartInfo = psi };
         try
         {
             if (!proc.Start()) throw new InvalidOperationException("yt-dlp failed to start");
         }
-        catch (Exception ex)
+        catch (Win32Exception ex)
         {
+            _ytdlp = null;
             throw new InvalidOperationException("yt-dlp was not found or failed to start", ex);
         }
 
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync();
-        var stderrTask = proc.StandardError.ReadToEndAsync();
-        var waitTask = proc.WaitForExitAsync();
-        var finished = await Task.WhenAny(waitTask, Task.Delay(TimeSpan.FromSeconds(timeoutSeconds)));
-        if (finished != waitTask)
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(45));
+        // Window shutdown can end the dispatcher before an async continuation runs.
+        using var cancel = timeout.Token.Register(() =>
         {
-            try { proc.Kill(true); } catch { }
+            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+            catch (Win32Exception ex) { Trace.WriteLine(ex.Message); }
+        });
+        var stdout = proc.StandardOutput.ReadToEndAsync(timeout.Token);
+        var stderr = proc.StandardError.ReadToEndAsync(timeout.Token);
+        try
+        {
+            await Task.WhenAll(proc.WaitForExitAsync(timeout.Token), stdout, stderr).ConfigureAwait(false);
+            timeout.Token.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             throw new TimeoutException("yt-dlp took too long to respond");
         }
-
-        await waitTask;
-        var stdout = await stdoutTask;
-        var stderr = await stderrTask;
         if (proc.ExitCode != 0)
-            throw new InvalidOperationException(CleanProcessError(stderr, "yt-dlp failed to process the request"));
-
-        return stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-                     .Where(l => !string.IsNullOrWhiteSpace(l))
-                     .Select(l => l.Trim())
-                     .ToList();
-    }
-
-    private static string CleanProcessError(string stderr, string fallback)
-    {
-        if (string.IsNullOrWhiteSpace(stderr)) return fallback;
-        var lines = stderr.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-        return lines.Length == 0 ? fallback : lines[^1].Trim();
+        {
+            var error = (await stderr).TrimEnd();
+            throw new InvalidOperationException(error.Length == 0 ? "yt-dlp failed to process the request"
+                : error[(error.LastIndexOfAny(['\r', '\n']) + 1)..]);
+        }
+        return (await stdout).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 }

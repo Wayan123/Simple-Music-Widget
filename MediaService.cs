@@ -1,5 +1,7 @@
 using System;
-using System.Threading;
+using System.Diagnostics;
+using System.IO;
+using System.Windows.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
 using Windows.Media.Control;
@@ -26,90 +28,115 @@ public record MediaSnapshot(
 /// </summary>
 public sealed class MediaService : IDisposable
 {
+    private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
     private GSMTCSM? _manager;
     private GSMTCS? _session;
-    private int _publishSequence;
+    private int _revision;
+    private bool _disposed;
+    private MediaSnapshot? _metadata;
+    private PlaybackTimeline _timeline = new();
 
     public event Action<MediaSnapshot>? Changed;
 
     public async Task InitializeAsync()
     {
-        _manager = await GSMTCSM.RequestAsync();
-        _manager.CurrentSessionChanged += (_, _) => HookCurrentSession();
+        var manager = await GSMTCSM.RequestAsync();
+        if (_disposed) return;
+        _manager = manager;
+        manager.CurrentSessionChanged += OnSessionChanged;
         HookCurrentSession();
+    }
+
+    private void OnSessionChanged(GSMTCSM sender, CurrentSessionChangedEventArgs args) =>
+        _dispatcher.InvokeAsync(HookCurrentSession);
+
+    private void DetachSession()
+    {
+        if (_session is null) return;
+        _session.MediaPropertiesChanged -= OnMetadataChanged;
+        _session.PlaybackInfoChanged -= OnPlaybackChanged;
+        _session.TimelinePropertiesChanged -= OnTimelineChanged;
+        _timeline = new PlaybackTimeline();
+        _session = null;
+        _metadata = null;
     }
 
     private void HookCurrentSession()
     {
-        // Detach old session handlers.
-        if (_session is not null)
-        {
-            _session.MediaPropertiesChanged -= OnAnyChanged;
-            _session.PlaybackInfoChanged -= OnAnyChanged;
-            _session.TimelinePropertiesChanged -= OnAnyChanged;
-        }
-
+        if (_disposed) return;
+        DetachSession();
+        _revision++;
         _session = _manager?.GetCurrentSession();
-
-        if (_session is not null)
+        if (_session is null)
         {
-            _session.MediaPropertiesChanged += OnAnyChanged;
-            _session.PlaybackInfoChanged += OnAnyChanged;
-            _session.TimelinePropertiesChanged += OnAnyChanged;
+            Changed?.Invoke(new MediaSnapshot("", "", "", false, false, null, TimeSpan.Zero, TimeSpan.Zero));
+            return;
         }
-        _ = PublishAsync();
+
+        _session.MediaPropertiesChanged += OnMetadataChanged;
+        _session.PlaybackInfoChanged += OnPlaybackChanged;
+        _session.TimelinePropertiesChanged += OnTimelineChanged;
+        _ = RefreshMetadataAsync(_session);
     }
 
-    private void OnAnyChanged(object? sender, object args) => _ = PublishAsync();
+    private void OnMetadataChanged(GSMTCS sender, MediaPropertiesChangedEventArgs args) =>
+        _dispatcher.InvokeAsync(() => RefreshMetadataAsync(sender));
 
-    private async Task PublishAsync()
+    private void OnPlaybackChanged(GSMTCS sender, PlaybackInfoChangedEventArgs args) =>
+        _dispatcher.InvokeAsync(() =>
+        {
+            if (sender == _session) PublishPlayback();
+        });
+
+    private void OnTimelineChanged(GSMTCS sender, TimelinePropertiesChangedEventArgs args) =>
+        _dispatcher.InvokeAsync(() =>
+        {
+            if (sender == _session) PublishPlayback();
+        });
+    private async Task RefreshMetadataAsync(GSMTCS session)
     {
-        var sequence = Interlocked.Increment(ref _publishSequence);
-        var snap = await BuildSnapshotAsync();
-        if (sequence == Volatile.Read(ref _publishSequence)) Changed?.Invoke(snap);
+        if (session != _session) return;
+        var revision = ++_revision;
+        string source = "";
+        GlobalSystemMediaTransportControlsSessionMediaProperties? props = null;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                source = FriendlyName(session.SourceAppUserModelId);
+                props = await session.TryGetMediaPropertiesAsync();
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"SMTC metadata unavailable: {ex.GetType().Name}");
+            }
+            if (revision != _revision) return;
+            if (!string.IsNullOrWhiteSpace(props?.Title) || attempt == 2) break;
+            // Some publishers signal the track change before populating the new title.
+            await Task.Delay(250);
+            if (revision != _revision) return;
+        }
+
+        var title = string.IsNullOrWhiteSpace(props?.Title) ? props?.Subtitle : props.Title;
+        var artist = string.IsNullOrWhiteSpace(props?.Artist) ? props?.AlbumArtist : props.Artist;
+        _metadata = new MediaSnapshot(title ?? "", artist ?? "", source, false, true, null, TimeSpan.Zero, TimeSpan.Zero);
+        PublishPlayback();
+        var art = await ToBitmapAsync(props?.Thumbnail);
+        if (revision != _revision || art is null) return;
+        _metadata = _metadata with { Thumbnail = art };
+        PublishPlayback();
     }
 
-    private async Task<MediaSnapshot> BuildSnapshotAsync()
+    private void PublishPlayback()
     {
-        var s = _session;
-        if (s is null)
-            return new MediaSnapshot("No media playing", "", "", false, false, null,
-                                     TimeSpan.Zero, TimeSpan.Zero);
-
-        string title = "", artist = "", source = "";
-        bool playing = false;
-        TimeSpan pos = TimeSpan.Zero, dur = TimeSpan.Zero;
-        BitmapImage? art = null;
-
-        try
+        if (_metadata is null) return;
+        var timeline = PollTimeline();
+        Changed?.Invoke(timeline is null ? _metadata : _metadata with
         {
-            var props = await s.TryGetMediaPropertiesAsync();
-            title = props.Title ?? "";
-            artist = string.IsNullOrWhiteSpace(props.Artist) ? props.AlbumArtist ?? "" : props.Artist;
-            art = await ToBitmapAsync(props.Thumbnail);
-        }
-        catch { /* some apps briefly throw while switching tracks */ }
-
-        try
-        {
-            var info = s.GetPlaybackInfo();
-            playing = info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-        }
-        catch { }
-
-        try
-        {
-            var tl = s.GetTimelineProperties();
-            pos = tl.Position;
-            dur = tl.EndTime - tl.StartTime;
-        }
-        catch { }
-
-        try { source = FriendlyName(s.SourceAppUserModelId); } catch { }
-
-        return new MediaSnapshot(
-            string.IsNullOrWhiteSpace(title) ? "No title" : title,
-            artist, source, playing, true, art, pos, dur);
+            IsPlaying = timeline.Value.IsPlaying,
+            Position = timeline.Value.Position,
+            Duration = timeline.Value.Duration
+        });
     }
 
     private static async Task<BitmapImage?> ToBitmapAsync(IRandomAccessStreamReference? thumbRef)
@@ -118,19 +145,15 @@ public sealed class MediaService : IDisposable
         try
         {
             using var stream = await thumbRef.OpenReadAsync();
-            uint size = (uint)stream.Size;
-            if (size == 0) return null;
-            var reader = new DataReader(stream.GetInputStreamAt(0));
-            await reader.LoadAsync(size);
-            var bytes = new byte[size];
-            reader.ReadBytes(bytes);
-            var ms = new System.IO.MemoryStream(bytes);
+            if (stream.Size == 0) return null;
+            using var input = stream.AsStreamForRead();
             var bmp = new BitmapImage();
             bmp.BeginInit();
             bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.StreamSource = ms;
+            bmp.DecodePixelWidth = 192;
+            bmp.StreamSource = input;
             bmp.EndInit();
-            bmp.Freeze(); // cross-thread safe
+            bmp.Freeze();
             return bmp;
         }
         catch { return null; }
@@ -154,27 +177,34 @@ public sealed class MediaService : IDisposable
     public async Task NextAsync() { if (_session is not null) try { await _session.TrySkipNextAsync(); } catch { } }
     public async Task PreviousAsync() { if (_session is not null) try { await _session.TrySkipPreviousAsync(); } catch { } }
 
-    public MediaSnapshot? PollTimeline()
+    public (bool IsPlaying, TimeSpan Position, TimeSpan Duration)? PollTimeline()
     {
-        var s = _session;
-        if (s is null) return null;
+        if (_session is null) return null;
         try
         {
-            var tl = s.GetTimelineProperties();
-            var info = s.GetPlaybackInfo();
-            bool playing = info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-            return new MediaSnapshot("", "", "", playing, true, null, tl.Position, tl.EndTime - tl.StartTime);
+            var info = _session.GetPlaybackInfo();
+            var playing = info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            try
+            {
+                var tl = _session.GetTimelineProperties();
+                var duration = tl.EndTime - tl.StartTime;
+                var seconds = _timeline.Position((tl.Position - tl.StartTime).TotalSeconds, duration.TotalSeconds,
+                    playing, info.PlaybackRate ?? 1, tl.LastUpdatedTime, DateTimeOffset.UtcNow,
+                    Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
+                return (playing, TimeSpan.FromSeconds(seconds), duration);
+            }
+            catch { return (playing, TimeSpan.Zero, TimeSpan.Zero); }
         }
         catch { return null; }
     }
 
     public void Dispose()
     {
-        if (_session is not null)
-        {
-            _session.MediaPropertiesChanged -= OnAnyChanged;
-            _session.PlaybackInfoChanged -= OnAnyChanged;
-            _session.TimelinePropertiesChanged -= OnAnyChanged;
-        }
+        _disposed = true;
+        _revision++;
+        if (_manager is not null) _manager.CurrentSessionChanged -= OnSessionChanged;
+        _manager = null;
+        DetachSession();
+        Changed = null;
     }
 }
