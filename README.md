@@ -9,7 +9,7 @@ Control apps and browsers through Windows SMTC or Linux MPRIS, or open local fil
 
 **[Download Music Widget v1.7.0 for Windows x64][win-170]** · 75.43 MB · Previous versions: [v1.6.0][win-160] · [v1.5.0][win-150]
 
-**[Download v1.6.0 for Ubuntu / Debian (.deb)](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.6.0/music-widget_1.6.0_all.deb)** · [Portable Linux archive](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.6.0/music-widget-1.6.0-linux.tar.gz) · [Linux setup](#linux)
+**[Download v1.7.0 for Ubuntu / Debian (.deb)](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.7.0/music-widget_1.7.0_all.deb)** · [Portable Linux archive](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.7.0/music-widget-1.7.0-linux.tar.gz) · [Linux setup](#linux)
 
 <img src="docs/music-widget-youtube-demo.gif" width="800" alt="Music Widget 1.6.0 on Windows: search YouTube, play a result, adjust volume, view history and choose VLC or mpv"/>
 
@@ -281,16 +281,16 @@ On WSL, after the self-contained build, run `sh scripts/test-windows-update.sh -
 
 ## Linux
 
-Music Widget 1.6.0 for Linux needs Python 3.10+, GTK 3, mpv and a desktop session with D-Bus. The packages use system libraries rather than bundling them.
+Music Widget 1.7.0 for Linux needs Python 3.10+, GTK 3, mpv and a desktop session with D-Bus. The packages use system libraries rather than bundling them.
 
-On Ubuntu 22.04+ or Debian 12+, download the [Debian package](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.6.0/music-widget_1.6.0_all.deb) and [SHA-256 manifest](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.6.0/music-widget-1.6.0-linux-SHA256SUMS.txt) into the same folder. From that folder, run:
+On Ubuntu 22.04+ or Debian 12+, download the [Debian package](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.7.0/music-widget_1.7.0_all.deb) and [SHA-256 manifest](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.7.0/music-widget-1.7.0-linux-SHA256SUMS.txt) into the same folder. From that folder, run:
 
 ```sh
-sha256sum --check --ignore-missing music-widget-1.6.0-linux-SHA256SUMS.txt &&
-    sudo apt install ./music-widget_1.6.0_all.deb
+sha256sum --check --ignore-missing music-widget-1.7.0-linux-SHA256SUMS.txt &&
+    sudo apt install ./music-widget_1.7.0_all.deb
 ```
 
-Open **Music Widget** from the application menu or run `music-widget`. APT may download additional dependencies. The [Linux release](https://github.com/Wayan123/Simple-Music-Widget/releases/tag/linux-v1.6.0) also includes a portable archive and instructions for verifying the signed manifest.
+Open **Music Widget** from the application menu or run `music-widget`. APT may download additional dependencies. The [Linux release](https://github.com/Wayan123/Simple-Music-Widget/releases/tag/linux-v1.7.0) also includes a portable archive and instructions for verifying the signed manifest.
 
 To run directly from the repository instead:
 
