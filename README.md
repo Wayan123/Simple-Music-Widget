@@ -7,6 +7,8 @@
 **A tiny, futuristic now-playing overlay for Windows.**
 Control media in Windows apps and browsers via SMTC, or open local files directly in VLC or mpv.
 
+**[Download Music Widget v1.5.0 for Windows x64 (Google Drive)](https://drive.google.com/file/d/107pF8593Yw2TPKaNXQNiBItn4YN_1B58/view?usp=sharing)** · 75.22 MB
+
 <img src="docs/music-widget-youtube-demo.gif" width="720" alt="English demo of live YouTube search, selecting a song, playback, volume, resizing, and hide/restore"/>
 
 </div>
@@ -87,11 +89,19 @@ winget install Microsoft.DotNet.SDK.8
 
 ### Recommended: Windows installer `.exe`
 
-Download `MusicWidgetSetup-*-win-x64.exe` from [**Releases**](https://github.com/Wayan123/Simple-Music-Widget/releases/latest), run it, then launch **Music Widget** from the Start Menu.
+Download [MusicWidgetSetup-1.5.0-win-x64.exe from Google Drive](https://drive.google.com/file/d/107pF8593Yw2TPKaNXQNiBItn4YN_1B58/view?usp=sharing). GitHub hosts the source code and [release notes](https://github.com/Wayan123/Simple-Music-Widget/releases/latest), not the installer. The automatic source archives are not Windows installers.
 
 Release installers are self-contained for Windows x64, so users do not need to install the .NET Desktop Runtime separately. The installer is per-user (no admin required), adds a Start Menu shortcut, supports uninstall from Windows Settings, and can optionally add Desktop/Startup shortcuts when built with Inno Setup.
 
-Verify downloads with the `SHA256SUMS.txt` file attached to each release.
+Google Drive may warn that it cannot scan the executable. Before running it, check the download in PowerShell:
+
+```powershell
+Get-FileHash "$HOME\Downloads\MusicWidgetSetup-1.5.0-win-x64.exe" -Algorithm SHA256
+```
+
+Expected SHA-256: `e9c90a7a1cb86ce5064cce5c8d6747c9468c2703ea3de0c96812a625a99af84e`
+
+If the hash differs, do not run the file. Otherwise, run the installer and open **Music Widget** from the Start Menu.
 
 > Note: builds are currently unsigned until a code-signing certificate is available, so Windows SmartScreen may show a warning.
 
@@ -140,7 +150,7 @@ Run `powershell -NoProfile -File scripts/regression-window-controls.ps1 -Suite Y
 
 Use `-Suite Chrome` or `-Suite Edge` to compare the progress bar with a real audio element playing a temporary silent file in a disposable browser profile. `-Suite VLC` and `-Suite mpv` launch the selected player with silent WAV and tagged FLAC fixtures. They exercise direct controls, title, artist, progress, source changes and player exit without SMTC discovery. Run one suite at a time with other playback idle. None is part of the default offline checks.
 
-### Unreleased fixes
+### Changes in v1.5.0
 
 - Open files directly in VLC or mpv without relying on SMTC.
 - Titles no longer wait for artwork. Local files use available music tags and fall back to the filename.
@@ -205,22 +215,17 @@ The app does not upload history to any service. YouTube search/playback uses you
 | `tests/MusicWidget.Regression.csproj` | Windows regression executable with synthetic fixtures and no personal singleton interaction |
 | `installer/MusicWidget.iss` | Inno Setup installer definition |
 | `.github/workflows/ci.yml` | PR/main build and publish smoke test |
-| `.github/workflows/windows-release.yml` | CI workflow for installer artifacts and tag releases |
 | `make_icon.py` | Generates the futuristic 3D icon |
 
 ---
 
 ## 📦 Releasing a new version (maintainer)
 
-1. Bump `<Version>` in `MusicWidget.csproj`.
-2. Open a PR and verify CI passes.
-3. Merge, tag, and push. The tag must match the project version:
-   ```powershell
-   git tag -a vX.Y.Z -m "vX.Y.Z"
-   git push origin vX.Y.Z
-   ```
-4. GitHub Actions builds `MusicWidgetSetup-*-win-x64.exe`, the portable ZIP, and `SHA256SUMS.txt`, then attaches them to the GitHub Release.
-5. Running widgets detect the new release and show a tray notification.
+1. Bump `<Version>` in `MusicWidget.csproj`, run the regression suite and [build the Windows packages locally](#build-release-artifacts).
+2. Upload only the new installer to Google Drive. Give anyone with the link **Viewer** access. Keep a separate file for each version so older links still match their checksums.
+3. Download without signing in and compare the SHA-256 with the local `dist/` checksum. Update the download links, size, filename, hash and change notes in this README before merging to `main`.
+4. Tag the verified `main` commit with the matching `vX.Y.Z` version. Publish a GitHub Release with the Google Drive link, filename and SHA-256 in its notes. Do not attach files or upload installer artifacts to Actions.
+5. Mark the release as **Latest** so installed widgets can find it and open the notes from the update notification.
 
 ---
 

@@ -4,6 +4,9 @@ obj/
 publish/
 artifacts/
 dist/
+MusicWidgetSetup-*.exe
+MusicWidget-portable-*.zip
+MusicWidget-*-SHA256SUMS.txt
 __pycache__/
 
 # User-specific / temp

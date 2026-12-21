@@ -34,4 +34,4 @@ Use:
 powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -SelfContained
 ```
 
-This creates a portable ZIP, installer EXE, and SHA256 checksum file in `dist/`.
+This creates a portable ZIP, installer EXE, and SHA256 checksum file in `dist/`. Keep these files out of Git and GitHub uploads. Publish the installer on Google Drive and put its link and SHA-256 in the README and GitHub release notes.
