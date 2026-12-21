@@ -7,15 +7,15 @@
 **A compact now-playing widget for Windows and Linux.**
 Control apps and browsers through Windows SMTC or Linux MPRIS, or open local files directly in VLC or mpv.
 
-**[Download Music Widget v1.5.0 for Windows x64 (Google Drive)](https://drive.google.com/file/d/107pF8593Yw2TPKaNXQNiBItn4YN_1B58/view?usp=sharing)** · 75.22 MB
+**[Download Music Widget v1.6.0 for Windows x64][win-160]** · 75.25 MB · [Previous version: v1.5.0][win-150]
 
-**[Download for Ubuntu / Debian (.deb)](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.5.0/music-widget_1.5.0_all.deb)** · [Portable Linux archive](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.5.0/music-widget-1.5.0-linux.tar.gz) · [Linux setup](#linux)
+**[Download v1.6.0 for Ubuntu / Debian (.deb)](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.6.0/music-widget_1.6.0_all.deb)** · [Portable Linux archive](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.6.0/music-widget-1.6.0-linux.tar.gz) · [Linux setup](#linux)
 
-<img src="docs/music-widget-youtube-demo.gif" width="800" alt="Music Widget 1.5.0 on Windows: search YouTube, play a result, adjust volume, view history and choose VLC or mpv"/>
+<img src="docs/music-widget-youtube-demo.gif" width="800" alt="Music Widget 1.6.0 on Windows: search YouTube, play a result, adjust volume, view history and choose VLC or mpv"/>
 
 </div>
 
-The silent demo shows Music Widget 1.5.0 playing [Hiraeth by Scott Buckley](https://www.youtube.com/watch?v=XPZL2yFOeA8) on Windows. It uses a temporary profile and a live YouTube search. Network waits are shortened. The background and captions are part of the demo, not the widget.
+The silent demo shows Music Widget 1.6.0 playing [Hiraeth by Scott Buckley](https://www.youtube.com/watch?v=XPZL2yFOeA8) on Windows. It uses a temporary profile and a live YouTube search. Network waits are shortened. The background and captions are part of the demo, not the widget.
 
 Social-video sources, English captions, and music attribution: [`videos/music-widget-demo/`](videos/music-widget-demo/README.md).
 
@@ -44,13 +44,23 @@ Music Widget follows compatible media players using **SMTC** on Windows and **MP
 
 ## 📸 Screenshots
 
-| Windows 1.5.0 · Compact player | Volume |
+| Windows 1.6.0 · Compact player | Volume |
 |---|---|
 | <img src="docs/compact-widget.png" width="400" alt="Compact YouTube playback with scrolling title"/> | <img src="docs/volume-preview.png" width="440" alt="Expanded player paused with the volume slider at 40 percent"/> |
 | **YouTube search** | **Playback history** |
 | <img src="docs/search.png" width="440" alt="Live YouTube results for Scott Buckley Hiraeth"/> | <img src="docs/history.png" width="400" alt="Played track available in History"/> |
 | **Windows · Open with** | **Linux · GTK player** |
 | <img src="docs/players.png" width="420" alt="Open files with the built-in player, VLC or mpv"/> | <img src="docs/linux-widget.png" width="410" alt="Linux Music Widget with playback controls"/> |
+
+---
+
+## Settings in v1.6.0
+
+The header shows the running build version. Open the gear button to choose Graphite, Light or Ocean, keep the window above others, or turn scrolling text off. Glass makes the background translucent without fading the controls. It needs a compositing desktop on Linux. Close settings with the gear or Esc to save. Reset restores appearance and sound defaults without clearing history.
+
+The built-in player has Bass, Mid and Treble controls (±6 dB) and Flat, Bass + and Vocals presets. Changes apply when you open the next track or press Replay. They do not interrupt the current track or affect external applications. Windows needs FFmpeg for non-flat EQ, including local MP3 and WAV files. Flat preserves normal playback.
+
+On Windows, the status under the title distinguishes connecting to YouTube from preparing audio. **Replay** can reuse the last checked stream address for up to ten minutes. The address stays in memory, not in history. Only **Play all** prepares the next address while the current song plays. It checks availability without downloading the whole next track. Changing the queue or switching to local playback cancels that work.
 
 ---
 
@@ -95,19 +105,25 @@ winget install Microsoft.DotNet.SDK.8
 
 ### Recommended: Windows installer `.exe`
 
-Download [MusicWidgetSetup-1.5.0-win-x64.exe from Google Drive](https://drive.google.com/file/d/107pF8593Yw2TPKaNXQNiBItn4YN_1B58/view?usp=sharing). GitHub hosts the [Windows release notes](https://github.com/Wayan123/Simple-Music-Widget/releases/latest) and Linux packages, not the Windows installer. The automatic source archives are not Windows installers.
+Both installers download from Google Drive. GitHub hosts the [release notes](https://github.com/Wayan123/Simple-Music-Widget/releases) and Linux packages, not the Windows installers.
+
+| Windows x64 installer | Size | SHA-256 |
+|---|---:|---|
+| [MusicWidgetSetup-1.6.0-win-x64.exe][win-160] | 75.25 MB | `25f68119ef82fa526f941f5c2814c25b8fde79db3686cf0406cc326b7123a508` |
+| [MusicWidgetSetup-1.5.0-win-x64.exe][win-150] | 75.22 MB | `e9c90a7a1cb86ce5064cce5c8d6747c9468c2703ea3de0c96812a625a99af84e` |
+
+[win-160]: https://drive.usercontent.google.com/download?id=1Hptn5z1n-S0xT2pXDF8OyhOmnIziI0jU&export=download&confirm=t
+[win-150]: https://drive.usercontent.google.com/download?id=107pF8593Yw2TPKaNXQNiBItn4YN_1B58&export=download&confirm=t
 
 Release installers are self-contained for Windows x64, so users do not need to install the .NET Desktop Runtime separately. The installer is per-user (no admin required), adds a Start Menu shortcut, supports uninstall from Windows Settings, and can optionally add Desktop/Startup shortcuts when built with Inno Setup.
 
-Google Drive may warn that it cannot scan the executable. Before running it, check the download in PowerShell:
+Google Drive may ask for confirmation. Before running the installer, check its hash in PowerShell. For the previous version, replace `1.6.0` with `1.5.0`:
 
 ```powershell
-Get-FileHash "$HOME\Downloads\MusicWidgetSetup-1.5.0-win-x64.exe" -Algorithm SHA256
+Get-FileHash "$HOME\Downloads\MusicWidgetSetup-1.6.0-win-x64.exe" -Algorithm SHA256
 ```
 
-Expected SHA-256: `e9c90a7a1cb86ce5064cce5c8d6747c9468c2703ea3de0c96812a625a99af84e`
-
-If the hash differs, do not run the file. Otherwise, run the installer and open **Music Widget** from the Start Menu.
+Compare the result with the matching row above. If the hash differs, do not run the file. Otherwise, run the installer and open **Music Widget** from the Start Menu.
 
 > Note: builds are currently unsigned until a code-signing certificate is available, so Windows SmartScreen may show a warning.
 
@@ -152,9 +168,15 @@ This requires `ffmpeg`. It plays synthetic silent audio, checks track identity a
 
 ### Opt-in live checks (Windows desktop)
 
-Run `powershell -NoProfile -File scripts/regression-window-controls.ps1 -Suite YouTube` for a real search and muted playback of [Scott Buckley's Hiraeth](https://www.youtube.com/watch?v=XPZL2yFOeA8), pause/resume, and a switch to local audio. This contacts YouTube using `yt-dlp` and FFmpeg. An HTTP 403 can occur even when search works; check your installed extractor version.
+Run `powershell -NoProfile -File scripts/regression-window-controls.ps1 -Suite YouTube` for a real search and muted playback of [Scott Buckley's Hiraeth](https://www.youtube.com/watch?v=XPZL2yFOeA8), pause/resume, replay and a switch to local audio. It reports the time from selection and replay to the first advancing playback position. This contacts YouTube using `yt-dlp` and FFmpeg.
 
 Use `-Suite Chrome` or `-Suite Edge` to compare the progress bar with a real audio element playing a temporary silent file in a disposable browser profile. `-Suite VLC` and `-Suite mpv` launch the selected player with silent WAV and tagged FLAC fixtures. They exercise direct controls, title, artist, progress, source changes and player exit without SMTC discovery. Run one suite at a time with other playback idle. None is part of the default offline checks.
+
+### Changes in v1.6.0
+
+- Windows checks a direct audio stream first. If that format is unavailable or the address is rejected, it falls back to standard extraction.
+- Replay reuses recent stream addresses on Windows. Play all prepares one track ahead.
+- Both desktops show the version and offer themes, glass, scrolling text controls and a three-band equalizer.
 
 ### Changes in v1.5.0
 
@@ -237,16 +259,16 @@ The app does not upload history to any service. YouTube search/playback uses you
 
 ## Linux
 
-Music Widget 1.5.0 for Linux needs Python 3.10+, GTK 3, mpv and a desktop session with D-Bus. The packages use system libraries rather than bundling them.
+Music Widget 1.6.0 for Linux needs Python 3.10+, GTK 3, mpv and a desktop session with D-Bus. The packages use system libraries rather than bundling them.
 
-On Ubuntu 22.04+ or Debian 12+, download the [Debian package](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.5.0/music-widget_1.5.0_all.deb) and [SHA-256 manifest](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.5.0/music-widget-1.5.0-linux-SHA256SUMS.txt) into the same folder. From that folder, run:
+On Ubuntu 22.04+ or Debian 12+, download the [Debian package](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.6.0/music-widget_1.6.0_all.deb) and [SHA-256 manifest](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.6.0/music-widget-1.6.0-linux-SHA256SUMS.txt) into the same folder. From that folder, run:
 
 ```sh
-sha256sum --check --ignore-missing music-widget-1.5.0-linux-SHA256SUMS.txt &&
-    sudo apt install ./music-widget_1.5.0_all.deb
+sha256sum --check --ignore-missing music-widget-1.6.0-linux-SHA256SUMS.txt &&
+    sudo apt install ./music-widget_1.6.0_all.deb
 ```
 
-Open **Music Widget** from the application menu or run `music-widget`. APT may download additional dependencies. The [Linux release](https://github.com/Wayan123/Simple-Music-Widget/releases/tag/linux-v1.5.0) also includes a portable archive and instructions for verifying the signed manifest.
+Open **Music Widget** from the application menu or run `music-widget`. APT may download additional dependencies. The [Linux release](https://github.com/Wayan123/Simple-Music-Widget/releases/tag/linux-v1.6.0) also includes a portable archive and instructions for verifying the signed manifest.
 
 To run directly from the repository instead:
 
@@ -266,11 +288,11 @@ sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 mpv
 
 ```sh
 sh linux/build.sh
-sudo apt install ./dist/music-widget_1.5.0_all.deb
+sudo apt install ./dist/music-widget_1.6.0_all.deb
 music-widget
 ```
 
-Alternatively, extract `dist/music-widget-1.5.0-linux.tar.gz` and run `./music-widget-1.5.0/widget.py` with the same system dependencies. Keep generated packages in `dist/` until publishing them to GitHub Releases.
+Alternatively, extract `dist/music-widget-1.6.0-linux.tar.gz` and run `./music-widget-1.6.0/widget.py` with the same system dependencies. Keep generated packages in `dist/` until publishing them to GitHub Releases.
 
 ### Linux checks
 

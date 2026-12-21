@@ -41,6 +41,7 @@ public sealed class LocalPlayer : IDisposable
 
     /// <summary>When true, the current track restarts on end instead of advancing.</summary>
     public bool Loop { get; set; }
+    internal Equalizer Equalizer { get; set; }
 
     public bool IsPlaying => _isPlaying;
     public TimeSpan Position => _player?.Position ?? TimeSpan.Zero;
@@ -107,7 +108,7 @@ public sealed class LocalPlayer : IDisposable
 
         var title = Path.GetFileNameWithoutExtension(path);
         var ext = Path.GetExtension(path);
-        if (DirectExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase))
+        if (Equalizer == default && DirectExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase))
         {
             Play(path, title, "Local file");
             return;
@@ -119,7 +120,7 @@ public sealed class LocalPlayer : IDisposable
         {
             await PlayViaFfmpegAsync(path, title, "Local file", isRemote: false);
         }
-        catch (Exception ex) when (generation == _sourceGeneration &&
+        catch (Exception ex) when (generation == _sourceGeneration && Equalizer == default &&
             ex is FileNotFoundException or InvalidOperationException or TimeoutException &&
             SupportedExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase))
         {
@@ -207,7 +208,14 @@ public sealed class LocalPlayer : IDisposable
         };
 
         foreach (var a in new[] { "-y", "-nostdin", "-hide_banner", "-nostats", "-loglevel", isRemote ? "error" : "info", "-i", input,
-                                  "-vn", "-map", "0:a:0", "-c:a", "libmp3lame", "-q:a", "4", temp })
+                                  "-vn", "-map", "0:a:0" })
+            psi.ArgumentList.Add(a);
+        if (Equalizer != default)
+        {
+            psi.ArgumentList.Add("-af");
+            psi.ArgumentList.Add(Equalizer.Filter);
+        }
+        foreach (var a in new[] { "-c:a", "libmp3lame", "-q:a", "4", temp })
             psi.ArgumentList.Add(a);
 
         var proc = new Process { StartInfo = psi };
@@ -234,8 +242,9 @@ public sealed class LocalPlayer : IDisposable
                 var file = new FileInfo(temp);
                 if (exited && (proc.ExitCode != 0 || !file.Exists || file.Length == 0))
                 {
-                    var message = await error;
+                    var (message, rejected) = await error;
                     if (generation != _sourceGeneration) return;
+                    if (rejected) throw new StreamRejectedException();
                     throw new InvalidOperationException(message);
                 }
                 if (exited || (file.Exists && file.Length >= minBytes))
@@ -255,25 +264,32 @@ public sealed class LocalPlayer : IDisposable
         }
     }
 
-    private async Task<string> ReadFfmpegOutputAsync(StreamReader reader, int generation, bool isRemote)
+    private async Task<(string Message, bool Rejected)> ReadFfmpegOutputAsync(StreamReader reader, int generation, bool isRemote)
     {
         var last = "ffmpeg could not read audio from this media";
+        var rejected = false;
         using (reader)
         {
             while (await reader.ReadLineAsync() is { } line)
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
+                if (isRemote)
+                {
+                    // Remote diagnostic lines can contain the entire signed address.
+                    rejected |= line.Contains("Server returned 4") || line.Contains("HTTP error 4");
+                    continue;
+                }
                 last = line;
                 // Local containers expose their total length in the input header, before encoding.
                 const string prefix = "  Duration: ";
-                if (!isRemote && generation == _sourceGeneration && line.StartsWith(prefix, StringComparison.Ordinal)
+                if (generation == _sourceGeneration && line.StartsWith(prefix, StringComparison.Ordinal)
                     && line.IndexOf(',') is var end && end > prefix.Length
                     && TimeSpan.TryParse(line.AsSpan(prefix.Length, end - prefix.Length),
                         System.Globalization.CultureInfo.InvariantCulture, out var duration) && duration > TimeSpan.Zero)
                     _sourceDuration = duration;
             }
         }
-        return last;
+        return (last, rejected);
     }
 
     private void OpenMedia(string path, string title, string artist)

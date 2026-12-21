@@ -28,11 +28,20 @@ internal static partial class WindowRegression
         var error = Field<string?>(w, "_searchError");
         Assert(hit is not null, error is null ? "Official upload absent" : Regex.Replace(error, @"https?://\S+", "[URL]"));
         Console.WriteLine($"YouTube: {results.Items.Count} results, selected {id}");
+        var startup = Stopwatch.StartNew();
         results.SelectedItem = hit;
         LocalPlayer? Player() => Field<LocalPlayer?>(w, "_local");
-        WaitFor(() => Player()?.Position.TotalSeconds > 0.4 || !Field<bool>(w, "_ownedPlaybackActive"), "Stream timeout", 65);
+        var artist = Control<TextBlock>(w, "ArtistText");
+        var resolving = artist.Text;
+        Assert(!string.IsNullOrEmpty(resolving) && Title(w) == hit!.Track!.Title, "Missing selection or loading state");
+        WaitFor(() => artist.Text != resolving, "Stream resolution timeout", 55);
+        Console.WriteLine($"YouTube: selection to first stream candidate {startup.ElapsedMilliseconds} ms");
+        WaitFor(() => Player()?.Position > TimeSpan.Zero || !Field<bool>(w, "_ownedPlaybackActive"), "Stream timeout", 65);
         if (Player() is not { IsPlaying: true } player)
             throw new Exception(Regex.Replace(Control<TextBlock>(w, "ArtistText").Text, @"https?://\S+", "[URL]"));
+        Console.WriteLine($"YouTube: selection to first positive position {startup.ElapsedMilliseconds} ms");
+        Assert(artist.Text == "YouTube", "Loading status survived stream playback");
+        WaitFor(() => player.Position.TotalSeconds > 0.4, "Stream did not continue");
         Assert(player.Volume == 0, "The stream did not stay muted");
         Assert(Title(w) == hit!.Track!.Title && _history.Played.FirstOrDefault()?.Id == id, "The selected stream was skipped");
         Assert(player.Duration.TotalSeconds > 0, "The extractor did not return a duration");
@@ -53,6 +62,13 @@ internal static partial class WindowRegression
         Capture(w, "youtube-live");
         Assert(Math.Abs(openingDuration - duration) <= 1 && pauseError < 0.15, "Stream timeline used an incomplete media duration");
         Assert(Math.Abs(DisplaySeconds(w, duration) - player.Position.TotalSeconds) < 0.4, "Progress drifted after resume");
+        startup.Restart();
+        Click(w, "RepeatBtn");
+        WaitFor(() => player.Position > TimeSpan.Zero && player.Position.TotalSeconds < 2 && player.IsPlaying,
+            "Replay did not restart the selected video", 65);
+        Console.WriteLine($"YouTube: replay to first positive position {startup.ElapsedMilliseconds} ms");
+        Assert(player.Volume == 0 && Math.Abs(player.Duration.TotalSeconds - duration) <= 1 && _history.Played.Count == 1,
+            "Replay changed mute, source duration or history");
         var local = Path.Combine(_history.DirectoryPath, "Switch.wav");
         WriteWave(local, 12);
         Call(w, "PlayLocalFileAsync", local);
