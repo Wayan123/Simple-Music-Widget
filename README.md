@@ -9,7 +9,7 @@ Control apps and browsers through Windows SMTC or Linux MPRIS, or open local fil
 
 **[Download Music Widget v1.5.0 for Windows x64 (Google Drive)](https://drive.google.com/file/d/107pF8593Yw2TPKaNXQNiBItn4YN_1B58/view?usp=sharing)** · 75.22 MB
 
-**[Run on Linux](#linux)** · GTK 3 · Ubuntu and Debian
+**[Download for Ubuntu / Debian (.deb)](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.5.0/music-widget_1.5.0_all.deb)** · [Portable Linux archive](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.5.0/music-widget-1.5.0-linux.tar.gz) · [Linux setup](#linux)
 
 <img src="docs/music-widget-youtube-demo.gif" width="800" alt="Music Widget 1.5.0 on Windows: search YouTube, play a result, adjust volume, view history and choose VLC or mpv"/>
 
@@ -95,7 +95,7 @@ winget install Microsoft.DotNet.SDK.8
 
 ### Recommended: Windows installer `.exe`
 
-Download [MusicWidgetSetup-1.5.0-win-x64.exe from Google Drive](https://drive.google.com/file/d/107pF8593Yw2TPKaNXQNiBItn4YN_1B58/view?usp=sharing). GitHub hosts the source code and [release notes](https://github.com/Wayan123/Simple-Music-Widget/releases/latest), not the installer. The automatic source archives are not Windows installers.
+Download [MusicWidgetSetup-1.5.0-win-x64.exe from Google Drive](https://drive.google.com/file/d/107pF8593Yw2TPKaNXQNiBItn4YN_1B58/view?usp=sharing). GitHub hosts the [Windows release notes](https://github.com/Wayan123/Simple-Music-Widget/releases/latest) and Linux packages, not the Windows installer. The automatic source archives are not Windows installers.
 
 Release installers are self-contained for Windows x64, so users do not need to install the .NET Desktop Runtime separately. The installer is per-user (no admin required), adds a Start Menu shortcut, supports uninstall from Windows Settings, and can optionally add Desktop/Startup shortcuts when built with Inno Setup.
 
@@ -228,16 +228,27 @@ The app does not upload history to any service. YouTube search/playback uses you
 ## 📦 Releasing a new version (maintainer)
 
 1. Bump `<Version>` in `MusicWidget.csproj`, run the regression suite and [build the Windows packages locally](#build-release-artifacts).
-2. Upload only the new installer to Google Drive. Give anyone with the link **Viewer** access. Keep a separate file for each version so older links still match their checksums.
+2. Upload the Windows installer to Google Drive. Give anyone with the link **Viewer** access. Keep a separate file for each version so older links still match their checksums.
 3. Download without signing in and compare the SHA-256 with the local `dist/` checksum. Update the download links, size, filename, hash and change notes in this README before merging to `main`.
-4. Tag the verified `main` commit with the matching `vX.Y.Z` version. Publish a GitHub Release with the Google Drive link, filename and SHA-256 in its notes. Do not attach files or upload installer artifacts to Actions.
-5. Mark the release as **Latest** so installed widgets can find it and open the notes from the update notification.
+4. Tag the verified `main` commit with the matching `vX.Y.Z` version. Publish a Windows release with the Google Drive link, filename and SHA-256 in its notes. Do not attach Windows binaries or upload installer artifacts to Actions.
+5. Keep the Windows release marked **Latest** for the Windows updater. Publish Linux packages under `linux-vX.Y.Z` without marking them latest. Attach the `.deb`, `.tar.gz`, SHA-256 manifest and its SSH signature to that release, not to the source tree.
 
 ---
 
 ## Linux
 
-Music Widget 1.5.0 for Linux is a GTK 3 desktop app. It needs Python 3.10 or newer and a desktop session with D-Bus. On Ubuntu 22.04+ or Debian 12+, run from the repository:
+Music Widget 1.5.0 for Linux needs Python 3.10+, GTK 3, mpv and a desktop session with D-Bus. The packages use system libraries rather than bundling them.
+
+On Ubuntu 22.04+ or Debian 12+, download the [Debian package](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.5.0/music-widget_1.5.0_all.deb) and [SHA-256 manifest](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.5.0/music-widget-1.5.0-linux-SHA256SUMS.txt) into the same folder. From that folder, run:
+
+```sh
+sha256sum --check --ignore-missing music-widget-1.5.0-linux-SHA256SUMS.txt &&
+    sudo apt install ./music-widget_1.5.0_all.deb
+```
+
+Open **Music Widget** from the application menu or run `music-widget`. APT may download additional dependencies. The [Linux release](https://github.com/Wayan123/Simple-Music-Widget/releases/tag/linux-v1.5.0) also includes a portable archive and instructions for verifying the signed manifest.
+
+To run directly from the repository instead:
 
 ```sh
 sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 mpv
@@ -259,7 +270,7 @@ sudo apt install ./dist/music-widget_1.5.0_all.deb
 music-widget
 ```
 
-The `.deb` adds an application menu entry. Alternatively, extract `dist/music-widget-1.5.0-linux.tar.gz` and run `./music-widget-1.5.0/widget.py` with the same system dependencies. Neither package bundles the players. Keep packages in `dist/` and use Google Drive for distribution.
+Alternatively, extract `dist/music-widget-1.5.0-linux.tar.gz` and run `./music-widget-1.5.0/widget.py` with the same system dependencies. Keep generated packages in `dist/` until publishing them to GitHub Releases.
 
 ### Linux checks
 
