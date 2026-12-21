@@ -95,8 +95,14 @@ class Search:
         cancel_download(self.process)
 
 
+def equalizer_filter(eq):
+    bass, mid, treble = eq
+    return (f'aresample=44100,bass=f=120:g={bass},equalizer=f=1000:t=q:w=1:g={mid},'
+            f'treble=f=6000:g={treble},alimiter=limit=0.95:level=0')
+
+
 class Session:
-    def __init__(self, kind, paths, volume, loop, callback, video=''):
+    def __init__(self, kind, paths, volume, loop, callback, video='', eq=(0, 0, 0)):
         self.kind = kind
         self.download = None
         self.commands = queue.Queue()
@@ -119,6 +125,8 @@ class Session:
             if kind == 'internal':
                 args += ['--no-video', '--audio-display=no', f'--volume={volume}',
                          '--loop-file=' + ('inf' if loop and not video else 'no')]
+                if any(eq):
+                    args.append('--af=lavfi=[' + equalizer_filter(eq) + ']')
             else:
                 args.append('--force-window=yes')
                 if os.environ.get('MUSIC_WIDGET_MPV_VO') == 'x11':

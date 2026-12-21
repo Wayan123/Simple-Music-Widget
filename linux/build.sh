@@ -11,11 +11,12 @@ mkdir -p "$out" "$work/$name"
 app=$work/$name
 install -m644 linux/players.py linux/widget.css docs/icon.png LICENSE "$app/"
 install -m755 linux/widget.py "$app/widget.py"
+printf '%s\n' "$version" > "$app/VERSION"
 install -m644 README.md "$app/"
 tar -C "$work" -czf "$out/$name-linux.tar.gz" "$name"
 pkg=$work/deb
 mkdir -p "$pkg/DEBIAN" "$pkg/usr/bin" "$pkg/usr/share/music-widget"
-install -m644 "$app/players.py" "$app/widget.css" "$app/icon.png" "$pkg/usr/share/music-widget/"
+install -m644 "$app/players.py" "$app/widget.css" "$app/icon.png" "$app/VERSION" "$pkg/usr/share/music-widget/"
 install -m755 "$app/widget.py" "$pkg/usr/share/music-widget/"
 install -Dm644 LICENSE "$pkg/usr/share/doc/music-widget/copyright"
 install -Dm644 linux/music-widget.desktop "$pkg/usr/share/applications/io.github.Wayan123.MusicWidget.desktop"

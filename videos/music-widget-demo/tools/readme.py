@@ -1,4 +1,4 @@
-"""Frame the isolated 1.5.0 recorder output without re-encoding social footage."""
+"""Frame the isolated recorder output without re-encoding social footage."""
 import json
 import shutil
 from pathlib import Path
@@ -27,7 +27,7 @@ def font(size, weight='Regular'):
 icon = Image.open(docs / 'icon.png').convert('RGBA').resize((44, 44), Image.Resampling.LANCZOS)
 stage.paste(icon, (34, 22), icon)
 ink.text((92, 43), 'Music Widget', white, font(25, 'Bold'), anchor='lm')
-ink.text((884, 43), 'Windows   /   1.5.0', accent, font(20), anchor='rm')
+ink.text((884, 43), f"Windows   /   {proof['version']}", accent, font(20), anchor='rm')
 ink.line((36, 83, 884, 83), '#355044', 1)
 ink.text((884, 560), 'Network waits shortened', muted, font(15), anchor='rm')
 steps = [

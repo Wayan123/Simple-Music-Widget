@@ -6,7 +6,7 @@ Actual Windows WPF footage of live YouTube search and playback. All on-screen pr
 
 | Destination | File | Canvas | Length |
 |---|---|---|---|
-| GitHub README v1.5.0 | [`../../docs/music-widget-youtube-demo.gif`](../../docs/music-widget-youtube-demo.gif) | 920 × 600 | 19.8 s |
+| GitHub README v1.6.0 | [`../../docs/music-widget-youtube-demo.gif`](../../docs/music-widget-youtube-demo.gif) | 920 × 600 | 19.8 s |
 | Instagram Reels | `dist/social-media/music-widget-instagram-reels.mp4` | 1080 × 1920 | 36 s |
 | Threads feed | `dist/social-media/music-widget-threads.mp4` | 1080 × 1350 | 33 s |
 | TikTok | `dist/social-media/music-widget-tiktok.mp4` | 1080 × 1920 | 34 s |

@@ -13,7 +13,7 @@
         <Style x:Key="CtrlBtn" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Foreground" Value="#F2F2F2"/>
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
             <Setter Property="Template">
@@ -28,7 +28,7 @@
                                 <Setter TargetName="bg" Property="Opacity" Value="0.4"/>
                             </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bg" Property="Background" Value="#22FFFFFF"/>
+                                <Setter TargetName="bg" Property="Background" Value="{DynamicResource Hover}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -39,7 +39,7 @@
         <Style x:Key="IconBtn" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Foreground" Value="#C8C8C8"/>
+            <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
             <Setter Property="FontSize" Value="12"/>
@@ -52,8 +52,8 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bg" Property="Background" Value="#33FFFFFF"/>
-                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                                <Setter TargetName="bg" Property="Background" Value="{DynamicResource Hover}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -64,25 +64,38 @@
         <Style x:Key="TextBtn" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Foreground" Value="#C8C8C8"/>
+            <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FontFamily" Value="Segoe UI"/>
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="bg" Background="Transparent" CornerRadius="4" Padding="6,2">
+                        <Border x:Name="bg" Background="{TemplateBinding Background}" CornerRadius="4" Padding="6,2">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bg" Property="Background" Value="#33FFFFFF"/>
-                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                                <Setter TargetName="bg" Property="Background" Value="{DynamicResource Hover}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+        <Style x:Key="Option" TargetType="Button" BasedOn="{StaticResource TextBtn}">
+            <Setter Property="MinHeight" Value="26"/>
+            <Setter Property="Margin" Value="1"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+        <Style x:Key="Band" TargetType="Slider">
+            <Setter Property="Minimum" Value="-6"/>
+            <Setter Property="Maximum" Value="6"/>
+            <Setter Property="IsSnapToTickEnabled" Value="True"/>
+            <Setter Property="IsMoveToPointEnabled" Value="True"/>
+            <Setter Property="Margin" Value="8,3"/>
+            <EventSetter Event="ValueChanged" Handler="OnBandChanged"/>
         </Style>
         <Style x:Key="HorizontalResizeGrip" TargetType="Thumb">
             <Setter Property="Cursor" Value="SizeWE"/>
@@ -109,7 +122,7 @@
     </Window.Resources>
 
     <Grid>
-    <Border CornerRadius="12" Background="#E6202020" Padding="12">
+    <Border x:Name="Surface" CornerRadius="12" BorderThickness="1" Padding="11" TextElement.Foreground="{DynamicResource Ink}">
         <Border.Effect>
             <DropShadowEffect BlurRadius="18" ShadowDepth="0" Opacity="0.5" Color="Black"/>
         </Border.Effect>
@@ -120,9 +133,11 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="Source" Grid.Column="0" Text="Music" Foreground="#9A9A9A" FontSize="11"
+                    <TextBlock x:Name="Source" Grid.Column="0" Text="Music" Foreground="{DynamicResource Muted}" FontSize="11"
                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,4,0"/>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                        <TextBlock x:Name="VersionLabel" FontSize="11" Foreground="{DynamicResource Muted}"
+                                   VerticalAlignment="Center" Margin="0,0,6,0"/>
                         <Button x:Name="LangBtn" Style="{StaticResource TextBtn}" Content="ID"
                                 ToolTip="Switch language" Click="OnToggleLanguage"/>
                         <Button x:Name="SearchBtn" Style="{StaticResource IconBtn}" Content="&#xE721;"
@@ -138,6 +153,8 @@
                                 </ContextMenu>
                             </Button.ContextMenu>
                         </Button>
+                        <Button x:Name="SettingsBtn" Style="{StaticResource IconBtn}" Content="&#xE713;"
+                                Click="OnSettings"/>
                         <Button x:Name="MinimizeBtn" AutomationProperties.AutomationId="MinimizeBtn"
                                 Style="{StaticResource IconBtn}" Content="&#xE921;"
                                 ToolTip="Minimize" Click="OnMinimize"/>
@@ -161,8 +178,8 @@
                 <Grid>
                     <Grid.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                            <GradientStop Color="#1DB954" Offset="0"/>
-                            <GradientStop Color="#123D2A" Offset="1"/>
+                            <GradientStop Color="{DynamicResource ArtStart}" Offset="0"/>
+                            <GradientStop Color="{DynamicResource ArtEnd}" Offset="1"/>
                         </LinearGradientBrush>
                     </Grid.Background>
                     <TextBlock Text="&#x266A;" Foreground="#F5FFF8" Opacity="0.9"
@@ -184,7 +201,7 @@
                 <StackPanel Grid.Row="0">
                     <Canvas x:Name="TitleViewport" ClipToBounds="True" Height="22" Background="Transparent"
                             ToolTip="{Binding Text, ElementName=TitleText}">
-                        <StackPanel Orientation="Horizontal" TextElement.Foreground="#F5F5F5"
+                        <StackPanel Orientation="Horizontal" TextElement.Foreground="{DynamicResource Ink}"
                                     TextElement.FontSize="14" TextElement.FontWeight="SemiBold">
                             <StackPanel.RenderTransform>
                                 <TranslateTransform x:Name="TitleTransform"/>
@@ -196,7 +213,7 @@
                     </Canvas>
                     <Canvas x:Name="ArtistViewport" ClipToBounds="True" Height="19" Background="Transparent"
                             ToolTip="{Binding Text, ElementName=ArtistText}">
-                        <StackPanel Orientation="Horizontal" TextElement.Foreground="#B5B5B5" TextElement.FontSize="12">
+                        <StackPanel Orientation="Horizontal" TextElement.Foreground="{DynamicResource Muted}" TextElement.FontSize="12">
                             <StackPanel.RenderTransform>
                                 <TranslateTransform x:Name="ArtistTransform"/>
                             </StackPanel.RenderTransform>
@@ -216,7 +233,7 @@
                     </Grid.RowDefinitions>
 
                     <ProgressBar x:Name="Progress" Grid.Row="0" Height="3" Minimum="0" Maximum="1"
-                                 Value="0" Foreground="#1DB954" Background="#33FFFFFF"
+                                 Value="0" Foreground="{DynamicResource Accent}" Background="{DynamicResource Hover}"
                                  BorderThickness="0" Margin="0,4,0,4"/>
 
                     <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center">
@@ -233,21 +250,73 @@
 
                     <StackPanel x:Name="VolumePanel" Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center"
                                 Margin="0,2,0,0" Visibility="Collapsed">
-                        <TextBlock x:Name="VolumeLabel" Text="Vol" Foreground="#B5B5B5" FontSize="11"
+                        <TextBlock x:Name="VolumeLabel" Text="Vol" Foreground="{DynamicResource Muted}" FontSize="11"
                                    Margin="0,0,6,0" VerticalAlignment="Center"/>
                         <Slider x:Name="VolumeSlider" Width="96" Minimum="0" Maximum="100" Value="50"
                                 IsMoveToPointEnabled="True" VerticalAlignment="Center"
                                 ToolTip="Drag to adjust volume" ValueChanged="OnVolumeSliderChanged"/>
-                        <TextBlock x:Name="VolumeText" Text="--%" Foreground="#B5B5B5" FontSize="11"
+                        <TextBlock x:Name="VolumeText" Text="--%" Foreground="{DynamicResource Muted}" FontSize="11"
                                    MinWidth="34" Margin="6,0,0,0" TextAlignment="Right" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Grid>
             </Grid>
         </Grid>
 
+        <StackPanel x:Name="SettingsPanel" Visibility="Collapsed" Margin="0,8,0,0">
+            <StackPanel.Resources>
+                <Style TargetType="CheckBox">
+                    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+                    <Setter Property="VerticalContentAlignment" Value="Center"/>
+                    <EventSetter Event="Checked" Handler="ChangeSettings"/>
+                    <EventSetter Event="Unchecked" Handler="ChangeSettings"/>
+                </Style>
+            </StackPanel.Resources>
+            <DockPanel Margin="1,0,1,5">
+                <Button x:Name="ResetSettingsBtn" DockPanel.Dock="Right" Style="{StaticResource TextBtn}" Click="ChangeSettings"/>
+                <TextBlock x:Name="SettingsTitle" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            </DockPanel>
+            <UniformGrid Rows="1">
+                <Button x:Name="GraphiteBtn" Style="{StaticResource Option}" Click="ChangeSettings"/>
+                <Button x:Name="LightBtn" Style="{StaticResource Option}" Click="ChangeSettings"/>
+                <Button x:Name="OceanBtn" Style="{StaticResource Option}" Click="ChangeSettings"/>
+            </UniformGrid>
+            <DockPanel Margin="2,10">
+                <CheckBox x:Name="GlassCheck" Content="Glass" Margin="0,0,14,0"/>
+                <CheckBox x:Name="PinCheck" Margin="0,0,14,0"/>
+                <CheckBox x:Name="ScrollCheck"/>
+            </DockPanel>
+            <Border Height="1" Background="{DynamicResource Hover}" Margin="1,0,1,8"/>
+            <DockPanel Margin="1,0,1,5">
+                <TextBlock Text="Equalizer" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,18,0"/>
+                <UniformGrid Rows="1">
+                    <Button x:Name="FlatBtn" Style="{StaticResource Option}" Click="ChangeSettings"/>
+                    <Button x:Name="BassBtn" Style="{StaticResource Option}" Content="Bass +" Click="ChangeSettings"/>
+                    <Button x:Name="VocalBtn" Style="{StaticResource Option}" Click="ChangeSettings"/>
+                </UniformGrid>
+            </DockPanel>
+            <Grid Margin="2,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="44"/><ColumnDefinition Width="*"/><ColumnDefinition Width="46"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition/><RowDefinition/><RowDefinition/>
+                </Grid.RowDefinitions>
+                <TextBlock Text="Bass" VerticalAlignment="Center"/>
+                <Slider Grid.Column="1" x:Name="BassSlider" AutomationProperties.Name="Bass" Style="{StaticResource Band}"/>
+                <TextBlock Grid.Column="2" x:Name="BassValue" TextAlignment="Right" VerticalAlignment="Center"/>
+                <TextBlock Grid.Row="1" Text="Mid" VerticalAlignment="Center"/>
+                <Slider Grid.Row="1" Grid.Column="1" x:Name="MidSlider" AutomationProperties.Name="Mid" Style="{StaticResource Band}"/>
+                <TextBlock Grid.Row="1" Grid.Column="2" x:Name="MidValue" TextAlignment="Right" VerticalAlignment="Center"/>
+                <TextBlock Grid.Row="2" Text="Treble" VerticalAlignment="Center"/>
+                <Slider Grid.Row="2" Grid.Column="1" x:Name="TrebleSlider" AutomationProperties.Name="Treble" Style="{StaticResource Band}"/>
+                <TextBlock Grid.Row="2" Grid.Column="2" x:Name="TrebleValue" TextAlignment="Right" VerticalAlignment="Center"/>
+            </Grid>
+            <TextBlock x:Name="EqHint" Margin="2,5,2,0" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" FontSize="11"/>
+        </StackPanel>
+
         <!-- Search panel (YouTube) -->
         <StackPanel x:Name="SearchPanel" Visibility="Collapsed" Margin="0,10,0,0">
-            <TextBox x:Name="SearchBox" Background="#1A1A1A" Foreground="#F0F0F0"
+            <TextBox x:Name="SearchBox" Background="{DynamicResource Field}" Foreground="{DynamicResource Ink}"
                      BorderBrush="#444" BorderThickness="1" Padding="6,4" FontSize="12"
                      KeyDown="OnSearchKey" TextChanged="OnSearchTextChanged"/>
 
@@ -264,7 +333,7 @@
             </Grid>
 
             <ListBox x:Name="Results" Visibility="Collapsed" Background="Transparent" BorderThickness="0"
-                     Foreground="#E5E5E5" MaxHeight="180" Margin="0,4,0,0"
+                     Foreground="{DynamicResource Ink}" MaxHeight="180" Margin="0,4,0,0"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      SelectionChanged="OnResultPick">
                 <ListBox.ItemContainerStyle>
@@ -286,8 +355,8 @@
                                     Visibility="{Binding PreviewVisibility}" ClipToBounds="True">
                                 <Border.Background>
                                     <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                        <GradientStop Color="#1DB954" Offset="0"/>
-                                        <GradientStop Color="#244D39" Offset="1"/>
+                                        <GradientStop Color="{DynamicResource ArtStart}" Offset="0"/>
+                                        <GradientStop Color="{DynamicResource ArtEnd}" Offset="1"/>
                                     </LinearGradientBrush>
                                 </Border.Background>
                                 <TextBlock Text="{Binding PreviewGlyph}" Foreground="#F7FFF9" Opacity="0.9"
@@ -298,7 +367,7 @@
                                 <TextBlock Text="{Binding Display}" Padding="0,2,4,0"
                                            TextTrimming="CharacterEllipsis"/>
                                 <TextBlock Text="{Binding Subtitle}" Visibility="{Binding SubtitleVisibility}"
-                                           Foreground="#9A9A9A" FontSize="10" Padding="0,0,4,2"
+                                           Foreground="{DynamicResource Muted}" FontSize="10" Padding="0,0,4,2"
                                            TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                             <Button Grid.Column="2" Style="{StaticResource IconBtn}" Content="&#xE711;"

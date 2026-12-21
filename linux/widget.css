@@ -5,14 +5,17 @@
     font-size: 13px;
 }
 #widget { box-shadow: inset 0 0 0 1px #454749; }
-#widget #source { color: #bac2be; font-size: 12px; }
+#widget #source { font-size: 12px; }
+#widget #source, #widget #artist, #widget #hint { color: #d0d9d6; }
+#widget #hint { font-size: 12px; }
+#widget #track, #widget checkbutton, #widget scale value { color: #f5f8f7; }
 #widget #art {
     background-image: linear-gradient(140deg, #1db954, #164533);
     border-radius: 9px;
     color: white;
     font-size: 33px;
 }
-#widget #elapsed { color: #c0c9c5; font-size: 11px; font-feature-settings: 'tnum'; }
+#widget #elapsed, #widget #version { color: #d0d9d6; font-size: 11px; font-feature-settings: 'tnum'; }
 #widget button {
     min-width: 23px;
     min-height: 28px;
@@ -39,3 +42,27 @@
 #widget progressbar trough, #widget scale trough { min-height: 4px; background: #484e4b; border: none; }
 #widget progressbar progress, #widget scale highlight { min-height: 4px; background: #35ca73; border: none; }
 #widget scale { color: white; }
+#widget.ocean, #widget.ocean viewport, #widget.ocean scrolledwindow { background: #0d2838; }
+#widget.ocean #art { background-image: linear-gradient(140deg, #168ebc, #103d5c); }
+#widget.ocean button.active { color: #a2eaff; background: #17495c; }
+#widget.ocean progressbar progress, #widget.ocean scale highlight { background: #80e1ff; }
+#widget.light, #widget.light viewport, #widget.light scrolledwindow {
+    background: #f6f8f7;
+    color: #15241f;
+    box-shadow: inset 0 0 0 1px #cad5d1;
+}
+#widget.light #track, #widget.light button, #widget.light checkbutton,
+#widget.light scale, #widget.light scale value { color: #15241f; }
+#widget.light #source, #widget.light #version, #widget.light #elapsed,
+#widget.light #artist, #widget.light #hint { color: #334741; }
+#widget.light entry { background: white; color: #15241f; caret-color: #15241f; }
+#widget.light button:hover { background: #e2e9e6; }
+#widget.light button.active { color: #005837; background: #cde9dc; }
+#widget.light button:disabled { color: #919993; }
+#widget.light entry:focus, #widget.light button:focus { border-color: #006641; }
+#widget.light progressbar trough, #widget.light scale trough { background: #c9d4ce; }
+#widget.light progressbar progress, #widget.light scale highlight { background: #006641; }
+#widget.glass { box-shadow: inset 0 0 0 1px rgba(255,255,255,.4); }
+#widget.graphite.glass { background: rgba(30,31,32,.82); }
+#widget.light.glass { background: rgba(246,248,247,.82); }
+#widget.ocean.glass { background: rgba(13,40,56,.82); }

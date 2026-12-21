@@ -18,9 +18,15 @@ from players import Mpris, Search, Session, Track
 
 HERE = Path(__file__).resolve().parent
 ICON = HERE / 'icon.png'
-if not ICON.exists():
+if ICON.exists():
+    VERSION = (HERE / 'VERSION').read_text().strip()
+else:
+    from xml.etree import ElementTree
     ICON = HERE.parent / 'docs/icon.png'
+    VERSION = ElementTree.parse(HERE.parent / 'MusicWidget.csproj').findtext('.//Version')
 VIDEO = re.compile(r'[A-Za-z0-9_-]{11}')
+THEMES = ('graphite', 'light', 'ocean')
+PRESETS = ((0, 0, 0), (4, 0, 0), (-2, 3, 1))
 
 
 class Store:
@@ -33,6 +39,13 @@ class Store:
         if not isinstance(data, dict):
             data = {}
         self.lang = 'id' if data.get('lang') == 'id' else 'en'
+        self.theme = data.get('theme') if data.get('theme') in THEMES else THEMES[0]
+        self.glass = data.get('glass') is True
+        self.pin = data.get('pin') is not False
+        self.scroll = data.get('scroll') is not False
+        eq = data.get('eq')
+        self.eq = (eq if isinstance(eq, list) and len(eq) == 3 and all(type(v) is int and -6 <= v <= 6 for v in eq)
+                   else list(PRESETS[0]))
         self.history = []
         rows = data.get('played')
         for row in rows[:50] if isinstance(rows, list) else []:
@@ -44,6 +57,7 @@ class Store:
 
     def save(self):
         state = {'lang': self.lang, 'queries': self.queries,
+                 'theme': self.theme, 'glass': self.glass, 'pin': self.pin, 'scroll': self.scroll, 'eq': self.eq,
                  'played': [{'title': t.title, 'video': t.video} for t in self.history]}
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile('w', dir=self.path.parent, delete=False) as f:
@@ -58,6 +72,8 @@ class Marquee(Gtk.DrawingArea):
         self.text = ''
         self.offset = 0
         self.primary = primary
+        self.scrolling = True
+        self.set_name('track' if primary else 'artist')
         self.tick = None
         self.connect('draw', self.draw_text)
         self.connect('unmap', lambda *_: self.stop())
@@ -90,13 +106,13 @@ class Marquee(Gtk.DrawingArea):
             return
         width, height = self.layout.get_pixel_size()
         self.cycle = width + 32
-        if width > self.get_allocated_width() and self.get_settings().get_property('gtk-enable-animations'):
+        if self.scrolling and width > self.get_allocated_width() and self.get_settings().get_property('gtk-enable-animations'):
             if self.tick is None:
                 self.start = time.monotonic() + .7
                 self.tick = self.add_tick_callback(self.advance)
         else:
             self.stop()
-        cr.set_source_rgb(*((.97, .97, .97) if self.primary else (.74, .76, .75)))
+        Gdk.cairo_set_source_rgba(cr, self.get_style_context().get_color(Gtk.StateFlags.NORMAL))
         for x in (0, self.cycle) if self.tick else (0,):
             cr.move_to(x - self.offset, (self.get_allocated_height() - height) / 2)
             PangoCairo.show_layout(cr, self.layout)
@@ -111,7 +127,9 @@ class Widget(Gtk.ApplicationWindow):
         super().__init__(application=app, title='Music Widget')
         self.set_icon_from_file(str(ICON))
         self.set_name('widget')
-        self.set_keep_above(True)
+        self.rgba = self.get_screen().get_rgba_visual()
+        if self.rgba:
+            self.set_visual(self.rgba)
         self.set_decorated(False)
         self.set_default_size(399, -1)
         self.set_border_width(12)
@@ -123,6 +141,7 @@ class Widget(Gtk.ApplicationWindow):
         self.index = -1
         self.last = None
         self.playing = self.confirmed = self.looping = False
+        self.opening = False
         self.tab = 'history'
         self.search_error = False
         self.localizable = []
@@ -137,9 +156,13 @@ class Widget(Gtk.ApplicationWindow):
         self.source = Gtk.Label(label='Music Widget', xalign=0, ellipsize=Pango.EllipsizeMode.END)
         self.source.set_name('source')
         top.pack_start(self.source, True, True, 2)
+        self.version = Gtk.Label(label='v' + VERSION, margin_end=6)
+        self.version.set_name('version')
+        top.pack_start(self.version, False, False, 0)
         self.language = self.button(top, None, 'Switch language', 'Ganti bahasa', self.change_language)
         self.search_button = self.button(top, 'edit-find', 'YouTube search', 'Cari YouTube', self.show_search)
         self.button(top, 'document-open', 'Open files', 'Buka berkas', self.menu)
+        self.settings_button = self.button(top, 'emblem-system', 'Settings', 'Pengaturan', self.show_settings)
         self.button(top, 'view-fullscreen', 'Change width', 'Ubah lebar', self.expand)
         self.button(top, 'window-minimize', 'Minimize', 'Minimalkan', self.minimize)
         self.button(top, 'window-close', 'Quit', 'Keluar', self.destroy)
@@ -197,6 +220,8 @@ class Widget(Gtk.ApplicationWindow):
         self.panel.show_all()
         self.panel.hide()
         self.panel.set_no_show_all(True)
+        self.build_settings()
+        self.connect('composited-changed', lambda *_: self.apply_appearance())
         self.tray = Gtk.StatusIcon.new_from_file(str(ICON))
         self.tray.set_tooltip_text('Music Widget')
         self.tray.connect('activate', lambda *_: self.summon())
@@ -221,6 +246,120 @@ class Widget(Gtk.ApplicationWindow):
         parent.pack_start(button, False, False, 0)
         return button
 
+    def build_settings(self):
+        self.settings = box(True, 6)
+        self.root.pack_start(self.settings, False, False, 0)
+        heading = box()
+        self.settings.add(heading)
+        self.appearance = Gtk.Label(xalign=0)
+        heading.pack_start(self.appearance, True, True, 4)
+        self.reset = self.button(heading, None, 'Reset settings', 'Atur ulang', self.reset_settings)
+        choices = box(gap=3)
+        choices.set_homogeneous(True)
+        self.settings.add(choices)
+        self.themes = [self.button(choices, None, en, idn, lambda name=name: self.change_theme(name))
+                       for name, en, idn in [('graphite', 'Graphite', 'Grafit'), ('light', 'Light', 'Terang'),
+                                             ('ocean', 'Ocean', 'Laut')]]
+        switches = box(gap=8)
+        self.settings.add(switches)
+        self.glass, self.pin, self.scrolling = (Gtk.CheckButton() for _ in range(3))
+        for switch in (self.glass, self.pin, self.scrolling):
+            switches.pack_start(switch, True, True, 0)
+            switch.connect('toggled', self.change_switch)
+        self.settings.add(Gtk.Separator())
+        presets = box(gap=3)
+        self.settings.add(presets)
+        presets.pack_start(Gtk.Label(label='Equalizer', xalign=0), True, True, 4)
+        self.presets = [self.button(presets, None, en, idn, lambda values=values: self.set_eq(values))
+                        for values, (en, idn) in zip(PRESETS, [('Flat', 'Datar'), ('Bass +', 'Bass +'), ('Vocals', 'Vokal')])]
+        self.bands = []
+        for i, label in enumerate(('Bass', 'Mid', 'Treble')):
+            row = box(gap=5)
+            self.settings.add(row)
+            row.add(Gtk.Label(label=label, width_chars=7, xalign=0, margin_start=4))
+            band = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, -6, 6, 1)
+            band.set_digits(0)
+            band.set_value_pos(Gtk.PositionType.RIGHT)
+            band.get_accessible().set_name(label)
+            band.connect('format-value', lambda _, v: f'{v:+.0f} dB' if v else '0 dB')
+            band.connect('value-changed', self.change_band, i)
+            row.pack_start(band, True, True, 0)
+            self.bands.append(band)
+        self.eq_hint = Gtk.Label(xalign=0, wrap=True, max_width_chars=38, margin_start=4)
+        self.eq_hint.set_name('hint')
+        self.settings.add(self.eq_hint)
+        self.settings.show_all()
+        self.settings.hide()
+        self.settings.set_no_show_all(True)
+        self.sync_settings()
+
+    def sync_settings(self):
+        self.glass.set_active(self.store.glass)
+        self.pin.set_active(self.store.pin)
+        self.scrolling.set_active(self.store.scroll)
+        self.set_eq(self.store.eq)
+        self.apply_appearance()
+
+    def change_switch(self, switch):
+        if switch == self.glass:
+            self.store.glass = switch.get_active()
+        elif switch == self.pin:
+            self.store.pin = switch.get_active()
+        else:
+            self.store.scroll = switch.get_active()
+        self.apply_appearance()
+
+    def change_theme(self, name):
+        self.store.theme = name
+        self.apply_appearance()
+
+    @staticmethod
+    def highlight(widget, name, enabled):
+        style = widget.get_style_context()
+        (style.add_class if enabled else style.remove_class)(name)
+
+    def apply_appearance(self):
+        self.set_keep_above(self.store.pin)
+        for title in (self.title, self.artist):
+            title.scrolling = self.store.scroll
+            title.queue_draw()
+        for button, name in zip(self.themes, THEMES):
+            self.highlight(self, name, self.store.theme == name)
+            self.highlight(button, 'active', self.store.theme == name)
+        available = self.rgba is not None and self.is_composited()
+        self.glass.set_sensitive(available)
+        self.highlight(self, 'glass', self.store.glass and available)
+        self.glass.set_tooltip_text(None if available else self.tr('Requires desktop compositing', 'Perlu kompositor desktop'))
+
+    def set_eq(self, values):
+        for slider, value in zip(self.bands, values):
+            slider.set_value(value)
+        self.highlight_eq()
+
+    def change_band(self, slider, index):
+        self.store.eq[index] = round(slider.get_value())
+        self.highlight_eq()
+
+    def highlight_eq(self):
+        for button, values in zip(self.presets, PRESETS):
+            self.highlight(button, 'active', tuple(self.store.eq) == values)
+
+    def reset_settings(self):
+        self.store.theme = THEMES[0]
+        self.store.glass = False
+        self.store.pin = self.store.scroll = True
+        self.store.eq = list(PRESETS[0])
+        self.sync_settings()
+
+    def show_settings(self):
+        visible = not self.settings.get_visible()
+        self.panel.hide()
+        self.settings.set_visible(visible)
+        self.highlight(self.settings_button, 'active', visible)
+        if not visible:
+            self.save()
+        self.resize(self.get_size().width, 1)
+
     def apply_language(self):
         for button, icon, en, idn in self.localizable:
             label = self.tr(en, idn)
@@ -229,6 +368,13 @@ class Widget(Gtk.ApplicationWindow):
             if not icon:
                 button.set_label(label)
         self.language.set_label(self.tr('ID', 'EN'))
+        self.appearance.set_text(self.tr('Appearance', 'Tampilan'))
+        self.glass.set_label('Glass')
+        self.pin.set_label(self.tr('Always on top', 'Selalu di atas'))
+        self.scrolling.set_label(self.tr('Scroll text', 'Teks berjalan'))
+        self.eq_hint.set_text(self.tr('Built-in player only · Applies on next play or replay.',
+                                      'Pemutar bawaan saja · Berlaku saat membuka atau memutar ulang lagu.'))
+        self.apply_appearance()
         self.query.set_placeholder_text(self.tr('Search YouTube', 'Cari YouTube'))
         self.list_tab(self.tab)
 
@@ -236,7 +382,9 @@ class Widget(Gtk.ApplicationWindow):
         self.store.lang = self.tr('id', 'en')
         self.save()
         self.apply_language()
-        if not self.session and not self.external.target:
+        if self.opening:
+            self.show_loading()
+        elif not self.session and not self.external.target:
             self.idle()
 
     def save(self):
@@ -257,6 +405,10 @@ class Widget(Gtk.ApplicationWindow):
             return True
 
     def keys(self, _, event):
+        if event.keyval == Gdk.KEY_Escape and self.settings.get_visible():
+            self.show_settings()
+            self.settings_button.grab_focus()
+            return True
         if event.keyval == Gdk.KEY_Escape and self.panel.get_visible():
             self.show_search()
             return True
@@ -326,6 +478,8 @@ class Widget(Gtk.ApplicationWindow):
             dialog.destroy()
 
     def show_search(self):
+        if self.settings.get_visible():
+            self.show_settings()
         self.panel.set_visible(not self.panel.get_visible())
         if self.panel.get_visible():
             self.query.grab_focus()
@@ -419,6 +573,12 @@ class Widget(Gtk.ApplicationWindow):
         self.save()
         self.list_tab(self.tab)
 
+    def show_loading(self):
+        if self.queue[self.index].video:
+            self.artist.set(self.tr('Preparing YouTube audio…', 'Menyiapkan audio YouTube…'))
+        else:
+            self.artist.set(self.tr('Opening file…', 'Membuka berkas…'))
+
     def play(self, tracks, index, kind='internal'):
         self.stop()
         self.queue = list(tracks)
@@ -428,11 +588,13 @@ class Widget(Gtk.ApplicationWindow):
         self.panel.hide()
         self.resize(self.get_size().width, 1)
         self.title.set(track.title)
-        self.artist.set(self.tr('Opening…', 'Membuka…'))
+        self.opening = True
+        self.show_loading()
         self.source.set_text('YouTube' if track.video else self.source_name(kind))
         paths = [track.path] if kind == 'internal' else [t.path for t in tracks]
         try:
-            self.session = Session(kind, paths, int(self.volume.get_value()), self.looping, self.changed, track.video)
+            self.session = Session(kind, paths, int(self.volume.get_value()), self.looping, self.changed,
+                                   track.video, self.store.eq)
         except OSError as exc:
             self.failed(exc.filename or self.source_name(kind))
             return
@@ -463,6 +625,7 @@ class Widget(Gtk.ApplicationWindow):
                 self.stop()
             return
         track = self.queue[self.index]
+        self.opening = False
         if not self.confirmed and session.kind == 'internal' and state.playing:
             self.confirmed = True
             self.last = track
@@ -524,7 +687,7 @@ class Widget(Gtk.ApplicationWindow):
             self.session = None
         self.queue = []
         self.index = -1
-        self.confirmed = False
+        self.opening = self.confirmed = False
         for button in (self.loop, self.repeat, self.volume_button):
             button.set_sensitive(True)
         self.idle()
@@ -543,6 +706,8 @@ class Widget(Gtk.ApplicationWindow):
         return True
 
     def shutdown(self, *_):
+        if self.settings.get_visible():
+            self.save()
         GLib.source_remove(self.timer)
         self.external.close()
         self.tray.set_visible(False)

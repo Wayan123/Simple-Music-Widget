@@ -66,11 +66,29 @@ public static class YouTubeService
         return list;
     }
 
-    public static async Task<(string Url, TimeSpan Duration)> ResolveAudioAsync(
-        string videoId, CancellationToken cancellationToken = default)
+    internal static async Task<YouTubeAudio?> ResolveDirectAsync(string videoId, CancellationToken cancellationToken)
     {
+        try
+        {
+            return await ResolveAudioAsync(videoId, cancellationToken, direct: true);
+        }
+        catch (InvalidOperationException ex) when (
+            ex.Message.Contains("format is not available", StringComparison.OrdinalIgnoreCase) ||
+            ex.Message.Contains("no video formats", StringComparison.OrdinalIgnoreCase) ||
+            ex.Message.Contains("unsupported client", StringComparison.OrdinalIgnoreCase) ||
+            ex.Message.Contains("invalid stream URL", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+    }
+
+    internal static async Task<YouTubeAudio> ResolveAudioAsync(
+        string videoId, CancellationToken cancellationToken, bool direct = false)
+    {
+        // Start with one client and direct audio. Standard extraction also considers manifests.
+        string[] options = direct ? ["--extractor-args", "youtube:player_client=visionos;skip=hls,dash"] : [];
         var lines = await RunAsync([
-            "--no-playlist", "--check-formats", "-f", "bestaudio[ext=m4a]/bestaudio", "--print", "%(duration)s|%(urls)s",
+            "--no-playlist", "--check-formats", .. options, "-f", "bestaudio[ext=m4a]/bestaudio", "--print", "%(duration)s|%(urls)s",
             $"https://www.youtube.com/watch?v={Uri.EscapeDataString(videoId)}"
         ], cancellationToken);
         var line = lines.Length > 0 ? lines[0] : "";
@@ -81,7 +99,7 @@ public static class YouTubeService
         var duration = double.TryParse(line.AsSpan(0, separator), NumberStyles.Float, CultureInfo.InvariantCulture,
             out var seconds) && seconds > 0 && seconds < TimeSpan.MaxValue.TotalSeconds
             ? TimeSpan.FromSeconds(seconds) : TimeSpan.Zero;
-        return (address, duration);
+        return new YouTubeAudio(videoId, address, duration);
     }
 
     private static async Task<string[]> RunAsync(string[] args, CancellationToken cancellationToken)

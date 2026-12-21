@@ -34,8 +34,7 @@ static class Recorder
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var profile = Directory.CreateTempSubdirectory("music-widget-demo-");
         var w = new MainWindow(new HistoryStore(profile.FullName));
-        if (typeof(MainWindow).Assembly.GetName().Version is not { Major: 1, Minor: 5, Build: 0 })
-            throw new InvalidOperationException("This capture requires Music Widget 1.5.0");
+        var version = typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
         w.Loaded -= (RoutedEventHandler)Delegate.CreateDelegate(typeof(RoutedEventHandler), w, T.GetMethod("OnLoaded", Flags)!);
         Set(w, "_language", UiLanguage.En);
         Set(w, "_userMoved", true);
@@ -207,7 +206,7 @@ static class Recorder
                     timer.Stop();
                     File.WriteAllText(Path.Combine(output, "events.json"), JsonSerializer.Serialize(events));
                     File.WriteAllText(Path.Combine(output, "frames.json"), JsonSerializer.Serialize(metadata));
-                    File.WriteAllText(Path.Combine(output, "provenance.json"), JsonSerializer.Serialize(new { query = Query, video_id = LicensedVideoId, title = selectedTitle, result_count = resultCount, fps = Fps, frames = Total, source_seconds = Total / (double)Fps, real_elapsed_seconds = elapsed.Elapsed.TotalSeconds, playback_start = playbackStart, playback_end = local.Position.TotalSeconds, live_search = true, real_youtube_stream = true, language = "en", license = "CC BY 4.0", license_source = "https://www.scottbuckley.com.au/library/hiraeth/", note = "Long network waits are omitted from the exported timeline. No search results, stream URLs or playback metadata are substituted." }));
+                    File.WriteAllText(Path.Combine(output, "provenance.json"), JsonSerializer.Serialize(new { version, query = Query, video_id = LicensedVideoId, title = selectedTitle, result_count = resultCount, fps = Fps, frames = Total, source_seconds = Total / (double)Fps, real_elapsed_seconds = elapsed.Elapsed.TotalSeconds, playback_start = playbackStart, playback_end = local.Position.TotalSeconds, live_search = true, real_youtube_stream = true, language = "en", license = "CC BY 4.0", license_source = "https://www.scottbuckley.com.au/library/hiraeth/", note = "Long network waits are omitted from the exported timeline. No search results, stream URLs or playback metadata are substituted." }));
                     Console.WriteLine($"CAPTURED {frame} real WPF frames, {Fps}fps, {Width}x{Height}; actual YouTube search returned {resultCount} results; official video {LicensedVideoId}; playback advanced {playbackStart:F2}s -> {local.Position.TotalSeconds:F2}s; English UI.");
                     app.Shutdown();
                 }

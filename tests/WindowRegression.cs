@@ -35,7 +35,15 @@ internal static partial class WindowRegression
             {
                 var id = args[^1].Split('=').Last();
                 if (!id.StartsWith("queue-") || !ushort.TryParse(id.Split('-')[1], out var port)) return 1;
-                Console.WriteLine($"2|http://127.0.0.1:{port}/track.wav");
+                var mode = args.Contains("--extractor-args") ? "direct" : "standard";
+                var track = id.Split('-').Last();
+                if (Environment.GetEnvironmentVariable("MW_TEST_REQUESTS") is { } log)
+                {
+                    File.AppendAllText(Path.Combine(log, track), $"{mode}:{Environment.ProcessId}\n");
+                    if (track == "slow") Thread.Sleep(TimeSpan.FromSeconds(20));
+                }
+                var resource = track == "a" && mode == "direct" ? "unavailable" : "track.wav";
+                Console.WriteLine($"2|http://127.0.0.1:{port}/{resource}");
                 return 0;
             }
             File.WriteAllText("starting", Environment.ProcessId.ToString());
@@ -58,6 +66,7 @@ internal static partial class WindowRegression
             Run("summon recovers native minimize followed by automatic hide", NativeMinimizeRecovery);
             Run("restore preserves custom width and position", RestoreCustomGeometry);
             Run("minimum width keeps all controls reachable", MinimumWidth);
+            Run("settings at minimum width, language, restore and reset", SettingsRoundTrip);
             Run("left and right grips resize without clipping controls", ResizeBothEdges);
             Run("left-edge resize preserves the opposite edge at maximum width", ResizeAtWorkAreaLimit);
             Run("search and volume panels remain inside the work area", PanelsRemainReachable);
@@ -93,6 +102,7 @@ internal static partial class WindowRegression
         if (args.Contains("--playback"))
         {
             Run("real playback preserves volume and metadata across source changes", PlaybackVolume);
+            Run("equalizer applies to the next file and bypasses flat playback", EqualizerPlayback);
             Run("loop restarts audio until turned off", LoopPlayback);
             Run("play all advances, previous rewinds the queue and next returns to SMTC", QueuePlayback);
             Run("changing files while ffmpeg buffers cannot resurrect the old source", ReplaceBuffer);
@@ -203,7 +213,69 @@ internal static partial class WindowRegression
         w.Width = 160;
         Settle(w);
         AssertReachable(w);
+        var version = Control<TextBlock>(w, "VersionLabel");
+        Assert(version.IsVisible && version.Text == $"v{WindowType.Assembly.GetName().Version!.ToString(3)}",
+            "Compact header does not show the loaded application version");
+        AssertHitTarget(w, version);
         Capture(w, "minimum-width");
+    }
+
+    private static void SettingsRoundTrip(MainWindow w)
+    {
+        Click(w, "SearchBtn");
+        Click(w, "SettingsBtn");
+        var panel = Control<FrameworkElement>(w, "SettingsPanel");
+        Assert(panel.IsVisible && !Control<FrameworkElement>(w, "SearchPanel").IsVisible, "Overlapping panels");
+        var surface = Control<Border>(w, "Surface");
+        Color BackgroundColor() => ((SolidColorBrush)surface.Background).Color;
+        var initial = BackgroundColor();
+        Click(w, "LightBtn");
+        Assert(BackgroundColor() != initial, "Light palette not applied");
+        Capture(w, "settings-light");
+        Click(w, "OceanBtn");
+        Control<CheckBox>(w, "GlassCheck").IsChecked = true;
+        Control<CheckBox>(w, "PinCheck").IsChecked = false;
+        Control<CheckBox>(w, "ScrollCheck").IsChecked = false;
+        Click(w, "BassBtn");
+        Click(w, "LangBtn");
+        var bass = Control<Slider>(w, "BassSlider").Value;
+        Assert(bass > 0 && BackgroundColor().A < 255 && !w.Topmost, "Settings missing after language switch");
+        AssertHitTarget(w, Control<Slider>(w, "TrebleSlider"));
+        Capture(w, "settings-ocean");
+        Click(w, "SettingsBtn");
+        var restored = new MainWindow(_history);
+        try
+        {
+            Assert(((SolidColorBrush)Control<Border>(restored, "Surface").Background).Color == BackgroundColor()
+                && Control<Slider>(restored, "BassSlider").Value == bass && !restored.Topmost
+                && Control<CheckBox>(restored, "ScrollCheck").IsChecked == false, "Preferences did not survive a new window");
+        }
+        finally { restored.Close(); }
+        Click(w, "SettingsBtn");
+        Click(w, "ResetSettingsBtn");
+        Assert(BackgroundColor() == initial && Control<Slider>(w, "BassSlider").Value == 0 && w.Topmost,
+            "Reset failed to restore appearance or EQ");
+        Click(w, "SearchBtn");
+        Assert(!panel.IsVisible, "Settings overlay search");
+    }
+
+    private static void EqualizerPlayback(MainWindow w)
+    {
+        var input = Path.Combine(_history.DirectoryPath, "Bass.wav");
+        WriteWave(input, 6);
+        Control<Slider>(w, "VolumeSlider").Value = 0;
+        Click(w, "SettingsBtn");
+        Click(w, "BassBtn");
+        Call(w, "PlayLocalFileAsync", input);
+        var player = Field<LocalPlayer>(w, "_local");
+        string? Converted() => (string?)typeof(LocalPlayer).GetField("_tempMedia", Private)!.GetValue(player);
+        WaitFor(() => player.Position.TotalSeconds > 0.1, "Filtered file did not open");
+        var path = Converted();
+        Assert(path != null && File.Exists(path), "WAV bypassed active EQ");
+        Click(w, "FlatBtn");
+        Assert(Converted() == path && player.Position.TotalSeconds > 0, "EQ interrupted the active track");
+        Click(w, "RepeatBtn");
+        WaitFor(() => player.Position.TotalSeconds > 0.1 && Converted() == null, "Flat replay still used FFmpeg");
     }
 
     private static void ResizeBothEdges(MainWindow w)
@@ -354,12 +426,21 @@ internal static partial class WindowRegression
                 using var client = await listener.AcceptTcpClientAsync(cancel.Token);
                 using var stream = client.GetStream();
                 using var reader = new StreamReader(stream);
+                var requestLine = await reader.ReadLineAsync(cancel.Token);
                 while (await reader.ReadLineAsync(cancel.Token) is { Length: > 0 }) { }
+                if (requestLine?.Contains("/unavailable") == true)
+                {
+                    await stream.WriteAsync("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(), cancel.Token);
+                    continue;
+                }
                 var headers = $"HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n";
                 await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(headers), cancel.Token);
                 await stream.WriteAsync(bytes, cancel.Token);
             }
         });
+        var previousLog = Environment.GetEnvironmentVariable("MW_TEST_REQUESTS");
+        Environment.SetEnvironmentVariable("MW_TEST_REQUESTS", _history.DirectoryPath);
+        string Log(string track) => Path.Combine(_history.DirectoryPath, track);
         try
         {
             Control<Slider>(w, "VolumeSlider").Value = 0;
@@ -369,16 +450,39 @@ internal static partial class WindowRegression
             bool Active(string title) => Title(w) == title && _history.Played.FirstOrDefault()?.Title == title &&
                 Field<LocalPlayer?>(w, "_local")?.Position.TotalSeconds > 0.1;
             WaitFor(() => Active("Queue A"), "Play all did not open A");
+            Assert(File.ReadAllLines(Log("a")).Select(s => s.Split(':')[0]).SequenceEqual(["direct", "standard"]),
+                "Rejected direct stream did not switch to checked standard resolution");
+            WaitFor(() => File.Exists(Log("b")), "Play all did not prepare B");
+            Assert(Active("Queue A") && _history.Played.Count == 1, "Preparation started or recorded B early");
             WaitFor(() => Active("Queue B"), "Queue did not advance to B");
+            Assert(File.ReadAllLines(Log("b")).Length == 1, "Queue resolved B twice");
             Click(w, "PrevBtn");
             WaitFor(() => Active("Queue A"), "Previous did not return to A");
             Click(w, "NextBtn");
             WaitFor(() => Active("Queue B"), "Next did not reopen B");
             Click(w, "NextBtn");
             Assert(Title(w) == "Fixture external track" && _history.Played.Count == 2, "Queue handoff or history incorrect");
+            var count = File.ReadAllLines(Log("b")).Length;
+            Click(w, "RepeatBtn");
+            WaitFor(() => Active("Queue B"), "Replay did not start");
+            Assert(File.ReadAllLines(Log("b")).Length == count, "Replay resolved a fresh address again");
+            Complete(w, [new("Queue B", $"queue-{port}-b"), new("Slow", $"queue-{port}-slow"),
+                         new("Later", $"queue-{port}-later")]);
+            Control<ListBox>(w, "Results").SelectedIndex = 0;
+            WaitFor(() => Active("Queue B"), "Single selection failed");
+            Assert(!File.Exists(Log("slow")), "Single selection initiated background traffic");
+            Complete(w, [new("Queue B", $"queue-{port}-b"), new("Slow", $"queue-{port}-slow"),
+                         new("Later", $"queue-{port}-later")]);
+            Click(w, "PlayAllBtn");
+            WaitFor(() => File.Exists(Log("slow")) && new FileInfo(Log("slow")).Length > 0, "No background resolution");
+            using var pending = System.Diagnostics.Process.GetProcessById(int.Parse(File.ReadAllText(Log("slow")).Split(':')[1]));
+            Call(w, "PlayLocalFileAsync", file);
+            WaitFor(() => pending.HasExited && Title(w) == "Queue", "Local switch left a queued extractor running");
+            Assert(!File.Exists(Log("later")) && _history.Played.Count == 2, "Lookahead exceeded one track");
         }
         finally
         {
+            Environment.SetEnvironmentVariable("MW_TEST_REQUESTS", previousLog);
             cancel.Cancel();
             try { serve.GetAwaiter().GetResult(); }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
@@ -504,9 +608,16 @@ internal static partial class WindowRegression
             WriteWave(first, 3);
             WriteWave(second, 5);
             Control<Slider>(w, "VolumeSlider").Value = 20;
+            var startup = System.Diagnostics.Stopwatch.StartNew();
             Call(w, "PlayLocalFileAsync", first);
+            var artist = Control<TextBlock>(w, "ArtistText");
+            Assert(!string.IsNullOrEmpty(artist.Text), "Local loading has no visible status");
+            var opening = artist.Text;
             var player = (LocalPlayer)WindowType.GetField("_local", Private)!.GetValue(w)!;
-            WaitFor(() => player.Duration.TotalSeconds >= 2 && player.IsPlaying, "The silent WAV did not open");
+            WaitFor(() => player.Position > TimeSpan.Zero && player.Duration.TotalSeconds >= 2 && player.IsPlaying,
+                "The silent WAV did not open");
+            Console.WriteLine($"WAV: selection to first positive position {startup.ElapsedMilliseconds} ms");
+            Assert(artist.Text != opening, "Loading status survived local playback");
             Assert(Math.Abs(player.Volume - 0.2) < 0.001, "Starting playback discarded the selected volume");
             Control<Slider>(w, "VolumeSlider").Value = 0;
             Call(w, "PlayLocalFileAsync", second);
@@ -780,7 +891,7 @@ internal static partial class WindowRegression
         Assert(GetWindowRect(hwnd, out var rect), "Cannot inspect the native window rectangle");
         var scale = GetDpiForWindow(hwnd) / 96d;
         AssertNear((rect.Right - rect.Left) / scale, w.ActualWidth, "Native and layout widths disagree");
-        foreach (var name in new[] { "LangBtn", "SearchBtn", "OpenBtn", "MinimizeBtn", "MaximizeBtn", "HideBtn",
+        foreach (var name in new[] { "LangBtn", "SettingsBtn", "SearchBtn", "OpenBtn", "MinimizeBtn", "MaximizeBtn", "HideBtn",
                                     "PrevBtn", "PlayBtn", "NextBtn", "RepeatBtn", "LoopBtn", "VolumeToggleBtn" })
             AssertHitTarget(w, Control<FrameworkElement>(w, name));
     }
