@@ -17,13 +17,14 @@ using Microsoft.Win32;
 namespace MusicWidget;
 
 internal enum DirectKind { VLC, mpv }
-internal enum Transport { Toggle, Next, Previous }
+internal enum Transport { Toggle, Next, Previous, Seek }
+internal readonly record struct PlayerCommand(Transport Action, double Seconds);
 
 internal abstract class DirectPlayer : IDisposable
 {
     private readonly Process _process = new();
     private readonly CancellationTokenSource _lifetime = new();
-    private readonly Queue<Transport> _commands = new();
+    private readonly Queue<PlayerCommand> _commands = new();
     private readonly SemaphoreSlim _wake = new(0, 1);
     protected readonly ProcessStartInfo StartInfo;
     internal int ProcessId => _process.Id;
@@ -69,9 +70,9 @@ internal abstract class DirectPlayer : IDisposable
     }
 
 
-    internal void Send(Transport command)
+    internal void Send(Transport command, double seconds = 0)
     {
-        _commands.Enqueue(command);
+        _commands.Enqueue(new(command, seconds));
         if (_wake.CurrentCount == 0) _wake.Release();
     }
 
@@ -90,7 +91,7 @@ internal abstract class DirectPlayer : IDisposable
                 MediaSnapshot? snapshot;
                 try
                 {
-                    Transport? command = connected && _commands.TryDequeue(out var pending) ? pending : null;
+                    PlayerCommand? command = connected && _commands.TryDequeue(out var pending) ? pending : null;
                     snapshot = await ExchangeAsync(command, deadline.Token);
                 }
                 catch (HttpRequestException ex) when (!connected && ex.InnerException is SocketException && startup.Elapsed.TotalSeconds < 10)
@@ -120,7 +121,7 @@ internal abstract class DirectPlayer : IDisposable
         }
     }
 
-    protected abstract Task<MediaSnapshot?> ExchangeAsync(Transport? command, CancellationToken token);
+    protected abstract Task<MediaSnapshot?> ExchangeAsync(PlayerCommand? command, CancellationToken token);
     protected abstract void Disconnect();
 
     protected static string Title(string? title, string? filename)
@@ -149,6 +150,7 @@ internal abstract class DirectPlayer : IDisposable
 internal sealed class VlcPlayer : DirectPlayer
 {
     private readonly HttpClient _client;
+    private double _duration;
 
     internal VlcPlayer() : base(DirectKind.VLC)
     {
@@ -169,10 +171,12 @@ internal sealed class VlcPlayer : DirectPlayer
             StartInfo.ArgumentList.Add(arg);
     }
 
-    protected override async Task<MediaSnapshot?> ExchangeAsync(Transport? command, CancellationToken token)
+    protected override async Task<MediaSnapshot?> ExchangeAsync(PlayerCommand? command, CancellationToken token)
     {
-        var path = command switch
+        var path = command?.Action switch
         {
+            // VLC parses decimal seconds as separate time components, but accepts fractional percentages.
+            Transport.Seek when _duration > 0 => FormattableString.Invariant($"status.json?command=seek&val={100 * command.Value.Seconds / _duration:0.####}%25"),
             Transport.Toggle => "status.json?command=pl_pause",
             Transport.Next => "status.json?command=pl_next",
             Transport.Previous => "status.json?command=pl_previous",
@@ -190,10 +194,10 @@ internal sealed class VlcPlayer : DirectPlayer
             if (meta.TryGetProperty("filename", out var f)) filename = f.GetString();
             if (meta.TryGetProperty("artist", out var a)) artist = a.GetString();
         }
-        var duration = Math.Max(0, data.GetProperty("length").GetDouble());
-        var elapsed = duration > 0 ? duration * data.GetProperty("position").GetDouble() : 0;
+        _duration = Math.Max(0, data.GetProperty("length").GetDouble());
+        var elapsed = _duration * data.GetProperty("position").GetDouble();
         return new MediaSnapshot(Title(title, filename), artist ?? "", "VLC", state == "playing", true, null,
-            TimeSpan.FromSeconds(elapsed), TimeSpan.FromSeconds(duration));
+            TimeSpan.FromSeconds(elapsed), TimeSpan.FromSeconds(_duration));
     }
 
     protected override void Disconnect() => _client.Dispose();

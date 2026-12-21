@@ -10,7 +10,7 @@ internal static partial class WindowRegression
 {
     private static T Field<T>(MainWindow w, string name) => (T)WindowType.GetField(name, Private)!.GetValue(w)!;
     private static string Title(MainWindow w) => Control<TextBlock>(w, "TitleText").Text;
-    private static double DisplaySeconds(MainWindow w, double duration) => Control<ProgressBar>(w, "Progress").Value * duration;
+    private static double DisplaySeconds(MainWindow w, double duration) => Control<Slider>(w, "Progress").Value * duration;
 
     private static void LiveYouTube(MainWindow w)
     {
@@ -62,6 +62,13 @@ internal static partial class WindowRegression
         Capture(w, "youtube-live");
         Assert(Math.Abs(openingDuration - duration) <= 1 && pauseError < 0.15, "Stream timeline used an incomplete media duration");
         Assert(Math.Abs(DisplaySeconds(w, duration) - player.Position.TotalSeconds) < 0.4, "Progress drifted after resume");
+        Seek(w, .7);
+        WaitFor(() => player.Position.TotalSeconds is > 239 and < 245 && player.IsPlaying, "YouTube forward seek", 16);
+        var forward = player.Position.TotalSeconds;
+        WaitFor(() => player.Position.TotalSeconds > forward + .5, "YouTube stalled after seek", 16);
+        Seek(w, .1);
+        WaitFor(() => player.Position.TotalSeconds is > 34 and < 38 && player.IsPlaying, "YouTube backward seek", 16);
+        WaitFor(() => player.Position.TotalSeconds > 35.5, "YouTube stalled after rewind", 16);
         startup.Restart();
         Click(w, "RepeatBtn");
         WaitFor(() => player.Position > TimeSpan.Zero && player.Position.TotalSeconds < 2 && player.IsPlaying,
@@ -144,6 +151,14 @@ internal static partial class WindowRegression
         var clock = Stopwatch.StartNew();
         WaitFor(() => clock.ElapsedMilliseconds > 800, "Pause sample timeout");
         Assert(Math.Abs(DisplaySeconds(w, 30) - paused) < 0.2, "Direct playback advanced while paused");
+        foreach (var seconds in new[] { 21.5, 6.5 })
+        {
+            Seek(w, seconds / 30);
+            clock.Restart();
+            WaitFor(() => clock.ElapsedMilliseconds > 600 && !Playing() && Math.Abs(DisplaySeconds(w, 30) - seconds) < .25,
+                $"Player did not settle at {seconds}s");
+        }
+        paused = 6.5;
         Click(w, "PlayBtn");
         WaitFor(() => Playing() && DisplaySeconds(w, 30) > paused + 0.35, "Resume failed");
         Click(w, "NextBtn");
@@ -199,7 +214,7 @@ internal static partial class WindowRegression
             var html = Path.Combine(folder, "audio.html");
             File.WriteAllText(html, $$"""
                 <!doctype html><meta charset="utf-8"><title>{{key}}</title>
-                <audio controls autoplay src="{{key}}.wav"></audio>
+                <audio controls preload="auto" src="{{key}}.wav"></audio>
                 <script>
                 const a = document.querySelector('audio'), media = navigator.mediaSession;
                 let track = 1;
@@ -207,15 +222,25 @@ internal static partial class WindowRegression
                 metadata();
                 media.setActionHandler('play', () => a.play());
                 media.setActionHandler('pause', () => a.pause());
+                media.setActionHandler('seekto', d => a.currentTime = d.seekTime);
                 media.setActionHandler('nexttrack', () => {track=2;metadata();a.currentTime=35;a.playbackRate=1.5;});
                 media.setActionHandler('previoustrack', () => {track=1;metadata();a.currentTime=5;a.playbackRate=1;});
-                setInterval(() => {document.title='{{key}}:' + a.currentTime.toFixed(3) + ':' + (a.paused?'P':'R') + ':' + Date.now();}, 50);
+                const report = setInterval(() => {document.title='{{key}}:' + a.currentTime.toFixed(3) + ':' + (a.paused?'P':'R') + ':' + Date.now();}, 50);
+                a.play().catch(error => {
+                    clearInterval(report);
+                    document.title = '{{key}}:error:' + error.name;
+                });
                 </script>
                 """);
             start.ArgumentList.Add("--user-data-dir=" + Path.Combine(folder, "browser"));
             start.ArgumentList.Add("--no-first-run");
             start.ArgumentList.Add("--no-default-browser-check");
             start.ArgumentList.Add("--disable-background-networking");
+            // An occluded Chromium test window can defer even a local audio load at readyState 0.
+            start.ArgumentList.Add("--disable-features=CalculateNativeWinOcclusion");
+            start.ArgumentList.Add("--disable-backgrounding-occluded-windows");
+            start.ArgumentList.Add("--disable-background-timer-throttling");
+            start.ArgumentList.Add("--disable-renderer-backgrounding");
             start.ArgumentList.Add("--autoplay-policy=no-user-gesture-required");
             start.ArgumentList.Add("--app=" + new Uri(html).AbsoluteUri);
         }
@@ -242,7 +267,15 @@ internal static partial class WindowRegression
                 var age = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - long.Parse(m.Groups[2].Value);
                 return age is >= 0 and <= 150 ? double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : -1;
             }
-            WaitFor(() => Ours() && current!.IsPlaying, $"{app} did not become the active SMTC session for the test track", 14);
+            string? startError = null;
+            WaitFor(() =>
+            {
+                process.Refresh();
+                var failure = Regex.Match(process.MainWindowTitle, key + @":error:(\w+)");
+                if (failure.Success) startError = failure.Groups[1].Value;
+                return startError != null || (Ours() && current!.IsPlaying);
+            }, $"{app} did not become the active SMTC session for the test track", 14);
+            Assert(startError is null, $"{app} audio start: {startError}");
             Console.WriteLine($"{app}: detected {current!.SourceApp}, duration {current.Duration.TotalSeconds:F2}s");
             void Command(string button)
             {
@@ -258,12 +291,30 @@ internal static partial class WindowRegression
                 return Math.Abs(position - bar);
             }
             var play = Sample("play", "R", 2);
+            Assert(Ours(), "Lost the test session before seek");
+            if (Control<Slider>(w, "Progress").IsEnabled)
+            {
+                Seek(w, .2);
+                WaitFor(() => Ours() && ReadTime("R") is >= 11.9 and < 14, "Browser did not seek while playing");
+                Console.WriteLine($"{app}: playing SMTC seek to 12s acknowledged");
+            }
             Command("PlayBtn");
+            WaitFor(() => ReadTime("P") >= 1, $"{app} did not pause the audio element");
+            Assert(Ours(), $"{app} paused, but Windows selected another media session. Refusing to control it.");
             var pause = Sample("pause", "P", 1);
             var paused = DisplaySeconds(w, 60);
             var clock = Stopwatch.StartNew();
             WaitFor(() => clock.ElapsedMilliseconds > 1000, "Pause check timeout");
             var hold = Sample("hold", "P", 1);
+            Assert(Ours(), "Lost the test session");
+            if (Control<Slider>(w, "Progress").IsEnabled)
+            {
+                Seek(w, .4);
+                WaitFor(() => ReadTime("P") is > 23 and < 25 && Ours(), "Browser seek not applied");
+                paused = 24;
+                Console.WriteLine($"{app}: paused SMTC seek to 24s acknowledged");
+            }
+            else Console.WriteLine($"{app}: SMTC position control unavailable");
             Command("PlayBtn");
             var resume = Sample("resume", "R", paused + 1.3);
             Command("NextBtn");

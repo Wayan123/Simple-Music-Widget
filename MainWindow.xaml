@@ -232,9 +232,40 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <ProgressBar x:Name="Progress" Grid.Row="0" Height="3" Minimum="0" Maximum="1"
-                                 Value="0" Foreground="{DynamicResource Accent}" Background="{DynamicResource Hover}"
-                                 BorderThickness="0" Margin="0,4,0,4"/>
+                    <Slider x:Name="Progress" Height="18" Minimum="0" Maximum="1" IsEnabled="False"
+                            Cursor="Hand" AutomationProperties.AutomationId="Progress"
+                            PreviewMouseLeftButtonDown="BeginSeek" PreviewMouseMove="MoveSeek"
+                            PreviewMouseLeftButtonUp="EndSeek" LostMouseCapture="CancelSeek"
+                            ValueChanged="SeekChanged">
+                        <Slider.Template>
+                            <ControlTemplate TargetType="Slider">
+                                <Grid Background="Transparent">
+                                    <ProgressBar Height="3" Minimum="0" Maximum="1" Value="{TemplateBinding Value}"
+                                                 Foreground="{DynamicResource Accent}" Background="{DynamicResource Hover}"
+                                                 BorderThickness="0" IsHitTestVisible="False"/>
+                                    <Track x:Name="PART_Track" IsHitTestVisible="False">
+                                        <Track.Thumb>
+                                            <Thumb Width="10" Height="10" x:Name="Handle" Opacity="0">
+                                                <Thumb.Template>
+                                                    <ControlTemplate TargetType="Thumb">
+                                                        <Ellipse Fill="{DynamicResource Accent}"/>
+                                                    </ControlTemplate>
+                                                </Thumb.Template>
+                                            </Thumb>
+                                        </Track.Thumb>
+                                    </Track>
+                                </Grid>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Handle" Property="Opacity" Value="1"/>
+                                    </Trigger>
+                                    <Trigger Property="IsKeyboardFocused" Value="True">
+                                        <Setter TargetName="Handle" Property="Opacity" Value="1"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Slider.Template>
+                    </Slider>
 
                     <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center">
                         <Button x:Name="PrevBtn" Style="{StaticResource CtrlBtn}" Content="&#xE100;" Click="OnPrev"/>
@@ -252,11 +283,14 @@
                                 Margin="0,2,0,0" Visibility="Collapsed">
                         <TextBlock x:Name="VolumeLabel" Text="Vol" Foreground="{DynamicResource Muted}" FontSize="11"
                                    Margin="0,0,6,0" VerticalAlignment="Center"/>
-                        <Slider x:Name="VolumeSlider" Width="96" Minimum="0" Maximum="100" Value="50"
+                        <Slider x:Name="VolumeSlider" Width="94" Minimum="0" Maximum="100" Value="100"
                                 IsMoveToPointEnabled="True" VerticalAlignment="Center"
                                 ToolTip="Drag to adjust volume" ValueChanged="OnVolumeSliderChanged"/>
                         <TextBlock x:Name="VolumeText" Text="--%" Foreground="{DynamicResource Muted}" FontSize="11"
                                    MinWidth="34" Margin="6,0,0,0" TextAlignment="Right" VerticalAlignment="Center"/>
+                        <CheckBox x:Name="Boost" Content="Boost" FontSize="11" Foreground="{DynamicResource Ink}"
+                                  Margin="10,0,0,0" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                  Checked="OnBoost" Unchecked="OnBoost"/>
                     </StackPanel>
                 </Grid>
             </Grid>
@@ -312,6 +346,23 @@
                 <TextBlock Grid.Row="2" Grid.Column="2" x:Name="TrebleValue" TextAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
             <TextBlock x:Name="EqHint" Margin="2,5,2,0" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" FontSize="11"/>
+            <Border Height="1" Background="{DynamicResource Hover}" Margin="1,9,1,5"/>
+            <DockPanel Margin="1,0,1,4">
+                <Button x:Name="CheckUpdateBtn" DockPanel.Dock="Right" Style="{StaticResource TextBtn}" Click="OnCheckUpdates"/>
+                <TextBlock x:Name="UpdateTitle" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            </DockPanel>
+            <UniformGrid Rows="1">
+                <Button x:Name="AutoUpdateBtn" Style="{StaticResource Option}" Click="OnUpdateMode"/>
+                <Button x:Name="ConfirmUpdateBtn" Style="{StaticResource Option}" Click="OnUpdateMode"/>
+                <Button x:Name="ManualUpdateBtn" Style="{StaticResource Option}" Click="OnUpdateMode"/>
+            </UniformGrid>
+            <TextBlock x:Name="UpdateStatus" Margin="2,5,2,0" Foreground="{DynamicResource Muted}"
+                       TextWrapping="Wrap" FontSize="11" AutomationProperties.LiveSetting="Polite"/>
+            <ProgressBar x:Name="UpdateProgressBar" Height="4" Maximum="100" Margin="2,5,2,0"
+                         Visibility="Collapsed" Foreground="{DynamicResource Accent}" Background="{DynamicResource Field}"
+                         AutomationProperties.LabeledBy="{Binding ElementName=UpdateStatus}"/>
+            <Button x:Name="UpdateActionBtn" Visibility="Collapsed" Style="{StaticResource Option}"
+                    Foreground="{DynamicResource Accent}" HorizontalAlignment="Right" Click="OnUpdateAction"/>
         </StackPanel>
 
         <!-- Search panel (YouTube) -->

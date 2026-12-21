@@ -28,6 +28,10 @@ internal static partial class WindowRegression
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--wait-for-exit"]) { Console.ReadLine(); return 0; }
+        if (args is ["--fixture-worker", var folder, var key, var pid])
+            return UpdateInstaller.RunAfterExit(int.Parse(pid), false, Path.Combine(folder, "MusicWidget"),
+                Path.Combine(folder, "update"), File.ReadAllText(key));
         if (args.Contains("--print"))
         {
             // Stand in only for the external executable. Never contact a network service.
@@ -67,6 +71,7 @@ internal static partial class WindowRegression
             Run("restore preserves custom width and position", RestoreCustomGeometry);
             Run("minimum width keeps all controls reachable", MinimumWidth);
             Run("settings at minimum width, language, restore and reset", SettingsRoundTrip);
+            Run("update policy, language and appearance reset", UpdatePreferences);
             Run("left and right grips resize without clipping controls", ResizeBothEdges);
             Run("left-edge resize preserves the opposite edge at maximum width", ResizeAtWorkAreaLimit);
             Run("search and volume panels remain inside the work area", PanelsRemainReachable);
@@ -95,13 +100,15 @@ internal static partial class WindowRegression
             Run("new and restored titles do not inherit scrolling offsets", MarqueeReplacement);
             Run("language, delete and history persist in an isolated profile", LanguageAndDelete);
         }
-        if (suite == "YouTube") Run("live YouTube streaming and timeline", LiveYouTube);
+        if (suite == "Updates") Run("signed Windows update and recovery", w => UpdateEndToEnd(w, args[Array.IndexOf(args, "--fixture") + 1]));
+        else if (suite == "YouTube") Run("live YouTube streaming and timeline", LiveYouTube);
         else if (suite is "VLC" or "mpv") Run($"{suite} direct playback without SMTC", w => DirectPlayback(w, Enum.Parse<DirectKind>(suite)));
         else if (suite is "Chrome" or "Edge") Run($"{suite} media integration", w => ExternalPlayback(w, suite));
         else if (suite is not ("All" or "Window" or "Presentation")) throw new ArgumentException("Unknown suite");
         if (args.Contains("--playback"))
         {
             Run("real playback preserves volume and metadata across source changes", PlaybackVolume);
+            Run("seek while paused, resume and disable boost", SeekAndBoost);
             Run("equalizer applies to the next file and bypasses flat playback", EqualizerPlayback);
             Run("loop restarts audio until turned off", LoopPlayback);
             Run("play all advances, previous rewinds the queue and next returns to SMTC", QueuePlayback);
@@ -597,6 +604,109 @@ internal static partial class WindowRegression
         Assert(transform.X == 0 && !transform.HasAnimatedProperties && VisibleInk(w, "TitleViewport") > 40, "Expanded title kept scrolling");
     }
 
+    private static void Seek(MainWindow w, double fraction)
+    {
+        var bar = Control<Slider>(w, "Progress");
+        AssertHitTarget(w, bar);
+        var peer = new SliderAutomationPeer(bar);
+        ((IRangeValueProvider)peer.GetPattern(PatternInterface.RangeValue)!).SetValue(fraction);
+    }
+
+    private sealed class ConstantStereo(float scale = 1) : NAudio.Wave.ISampleProvider
+    {
+        public NAudio.Wave.WaveFormat WaveFormat { get; } = NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(48000, 2);
+        public int Read(float[] buffer, int offset, int count)
+        {
+            for (var i = offset; i < offset + count; i += 2)
+            {
+                buffer[i] = .125f * scale;
+                buffer[i + 1] = -.25f * scale;
+            }
+            return count;
+        }
+    }
+
+    private static void ChangeVolumeWhilePlaying(MainWindow w, LocalPlayer player)
+    {
+        var volume = Control<Slider>(w, "VolumeSlider");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var start = player.Position;
+        var last = start;
+        foreach (var level in new[] { 125, 200, 150, 90, 110, 0, 100 })
+        {
+            volume.Value = level;
+            var until = clock.ElapsedMilliseconds + 350;
+            WaitFor(() => clock.ElapsedMilliseconds >= until, "Audio sample timeout");
+            var now = player.Position;
+            Assert(player.IsPlaying && (now - last).TotalSeconds > .23, $"Playback stalled at {level}%: {now - last}");
+            last = now;
+        }
+        var drift = (clock.Elapsed - (last - start)).TotalMilliseconds;
+        Console.WriteLine($"Boost: elapsed {clock.ElapsedMilliseconds}ms, audio {(last - start).TotalMilliseconds:F0}ms, drift {drift:F0}ms");
+        Assert(Math.Abs(drift) < 140, "Volume changes interrupted the playback clock");
+    }
+
+    private static void SeekAndBoost(MainWindow w)
+    {
+        var samples = new float[960];
+        var gain = new LiveGain(new ConstantStereo(), 1);
+        foreach (var level in new[] { 1f, 1.5f, 2f, 1.25f, .5f, 0f, 1f })
+        {
+            gain.Target = level;
+            Assert(gain.Read(samples, 0, samples.Length) == samples.Length, "Gain change dropped samples");
+            Assert(Math.Abs(samples[^2] - .125f * level) < .0001 && Math.Abs(samples[^1] + .25f * level) < .0001,
+                $"Wrong stereo gain at {level}");
+            for (var i = 2; i < samples.Length; i += 2)
+                Assert(Math.Abs(samples[i] - samples[i - 2]) < .002, "Abrupt volume step");
+        }
+        var loud = new LiveGain(new ConstantStereo(3.5f), 2);
+        loud.Read(samples, 0, samples.Length);
+        Assert(Math.Abs(samples[^1] + .95f) < .001 && Math.Abs(samples[^2] - .475f) < .001,
+            "Peak limiter clipped or shifted the stereo balance");
+
+        var path = Path.Combine(_history.DirectoryPath, "Night train.wav");
+        WriteWave(path, 20);
+        Field<DispatcherTimer>(w, "_timer").Start();
+        Call(w, "PlayLocalFileAsync", path);
+        var player = Field<LocalPlayer>(w, "_local");
+        WaitFor(() => DisplaySeconds(w, 20) > .1, "Playback did not start");
+        Click(w, "PlayBtn");
+        Seek(w, .75);
+        WaitFor(() => Math.Abs(player.Position.TotalSeconds - 15) < .2 && !player.IsPlaying, "Seek resumed or missed 15s");
+        Seek(w, .25);
+        WaitFor(() => Math.Abs(player.Position.TotalSeconds - 5) < .2, "Backward seek missed 5s");
+        Click(w, "VolumeToggleBtn");
+        var volume = Control<Slider>(w, "VolumeSlider");
+        var boost = Control<CheckBox>(w, "Boost");
+        AssertHitTarget(w, boost);
+        Assert(volume.Maximum == 100 && boost.IsChecked == false, "Boost must be opt-in");
+        var toggle = (IToggleProvider)new CheckBoxAutomationPeer(boost).GetPattern(PatternInterface.Toggle)!;
+        toggle.Toggle();
+        Assert(volume.Value == 100, "Enabling boost raised volume");
+        volume.Value = 180;
+        volume.Value = 150;
+        Assert(player.Volume == 1.5, "Boost did not apply the requested gain");
+        Settle(w);
+        Assert(!player.IsPlaying && Math.Abs(player.Position.TotalSeconds - 5) < .3, "Boost moved paused playback");
+        Capture(w, "seek-boost");
+        Click(w, "PlayBtn");
+        WaitFor(() => player.Position.TotalSeconds > 5.4, "Did not resume after boost");
+        ChangeVolumeWhilePlaying(w, player);
+        Seek(w, .1);
+        WaitFor(() => player.Position.TotalSeconds is >= 1.9 and < 3 && player.IsPlaying, "Active seek failed");
+        volume.Value = 195;
+        toggle.Toggle();
+        WaitFor(() => player.Volume == 1 && volume.Value == 100 && player.IsPlaying,
+            "Disabling boost did not restore normal playback");
+        WaitFor(() => player.Position.TotalSeconds > 2.5, "Normal playback did not advance");
+        Assert(player.Position.TotalSeconds < 5 && player.Duration.TotalSeconds > 19, "Reverting boost restarted the file");
+        toggle.Toggle();
+        var stream = player.PlayStreamAsync(path, TimeSpan.FromSeconds(20), "Buffered", "Fixture");
+        WaitFor(() => stream.IsCompleted && player.Position.TotalSeconds > .2, "Buffered fixture did not play");
+        stream.GetAwaiter().GetResult();
+        ChangeVolumeWhilePlaying(w, player);
+    }
+
     private static void PlaybackVolume(MainWindow w)
     {
         var directory = Path.Combine(Path.GetTempPath(), "musicwidget-regression-" + Guid.NewGuid().ToString("N"));
@@ -658,12 +768,12 @@ internal static partial class WindowRegression
         Call(w, "SetTitleText", "Owned fixture");
         Call(w, "SetArtistText", "Owned artist");
         Control<TextBlock>(w, "Source").Text = "Owned source";
-        Control<ProgressBar>(w, "Progress").Value = 0.25;
+        Control<Slider>(w, "Progress").Value = 0.25;
         Publish(w, playing: true);
         Assert(Control<TextBlock>(w, "TitleText").Text == "Owned fixture", "Foreign event replaced the owned title");
         Assert(Control<TextBlock>(w, "ArtistText").Text == "Owned artist", "Foreign event replaced the owned artist");
         Assert(Control<TextBlock>(w, "Source").Text == "Owned source", "Foreign event replaced the controlled source");
-        Assert(Math.Abs(Control<ProgressBar>(w, "Progress").Value - 0.25) < 0.001, "Foreign timeline replaced owned progress");
+        Assert(Math.Abs(Control<Slider>(w, "Progress").Value - 0.25) < 0.001, "Foreign timeline replaced owned progress");
     }
 
     private static void OwnedLoading(MainWindow w)
@@ -779,7 +889,7 @@ internal static partial class WindowRegression
         Click(w, "NextBtn");
         Assert(Control<TextBlock>(w, "TitleText").Text == "Fixture external track",
             "The stopped track still owns the display");
-        Assert(Math.Abs(Control<ProgressBar>(w, "Progress").Value - 10d / 120) < 0.001, "Wrong external progress");
+        Assert(Math.Abs(Control<Slider>(w, "Progress").Value - 10d / 120) < 0.001, "Wrong external progress");
     }
 
     private static void StaleTimeline(MainWindow w)
@@ -813,7 +923,7 @@ internal static partial class WindowRegression
     {
         Publish(w, playing: true);
         Call(w, "Render", new MediaSnapshot("", "", "", false, false, null, TimeSpan.Zero, TimeSpan.Zero));
-        Assert(Control<ProgressBar>(w, "Progress").Value == 0, "Session loss retained progress");
+        Assert(Control<Slider>(w, "Progress").Value == 0, "Session loss retained progress");
         w.SummonFromTray();
         Settle(w);
         Assert(Control<TextBlock>(w, "TitleText").Text == "No media playing", "Old title survived restore");

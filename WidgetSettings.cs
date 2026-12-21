@@ -12,12 +12,15 @@ internal readonly record struct Equalizer(int Bass, int Mid, int Treble)
     internal static readonly Equalizer Warm = new(4, 0, 0);
     internal static readonly Equalizer Vocal = new(-2, 3, 1);
 
-    internal string Filter => FormattableString.Invariant($"aresample=44100,bass=f=120:g={Bass},equalizer=f=1000:t=q:w=1:g={Mid},treble=f=6000:g={Treble},alimiter=limit=0.95:level=0");
+    internal string Filter =>
+        $"aresample=44100,bass=f=120:g={Bass},equalizer=f=1000:t=q:w=1:g={Mid},treble=f=6000:g={Treble},alimiter=limit=0.95:level=0";
 }
 
 internal sealed record WidgetSettings(string Theme, bool Glass, bool Pin, bool Scroll, Equalizer Eq)
 {
     internal static readonly WidgetSettings Default = new("graphite", false, true, true, default);
+    public UpdateMode Updates { get; init; } = UpdateMode.Automatic;
+    internal bool InstallOnExit => Updates == UpdateMode.Automatic;
 
     internal static WidgetSettings Load(string path)
     {
@@ -26,7 +29,7 @@ internal sealed record WidgetSettings(string Theme, bool Glass, bool Pin, bool S
         {
             var data = JsonSerializer.Deserialize<WidgetSettings>(File.ReadAllText(path));
             if (data is { Theme: "graphite" or "light" or "ocean", Eq: { Bass: >= -6 and <= 6, Mid: >= -6 and <= 6, Treble: >= -6 and <= 6 } })
-                return data;
+                return Enum.IsDefined(data.Updates) ? data : data with { Updates = UpdateMode.Manual };
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { }
         return Default;
@@ -74,6 +77,7 @@ public partial class MainWindow
 
     private void TranslateSettings()
     {
+        RenderUpdates();
         SettingsBtn.ToolTip = Text("Settings", "Pengaturan");
         System.Windows.Automation.AutomationProperties.SetName(SettingsBtn, (string)SettingsBtn.ToolTip);
         SettingsTitle.Text = Text("Appearance", "Tampilan");
@@ -139,7 +143,7 @@ public partial class MainWindow
     private void ChangeSettings(object sender, RoutedEventArgs e)
     {
         if (_settingControls || SettingsPanel is null) return;
-        var updated = sender == ResetSettingsBtn ? WidgetSettings.Default : _settings with
+        var updated = sender == ResetSettingsBtn ? WidgetSettings.Default with { Updates = _settings.Updates } : _settings with
         {
             Theme = sender == LightBtn ? "light" : sender == OceanBtn ? "ocean" : sender == GraphiteBtn ? "graphite" : _settings.Theme,
             Scroll = ScrollCheck.IsChecked == true, Glass = GlassCheck.IsChecked == true, Pin = PinCheck.IsChecked == true,
