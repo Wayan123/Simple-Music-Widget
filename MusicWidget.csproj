@@ -12,7 +12,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>MusicWidget</AssemblyName>
     <RootNamespace>MusicWidget</RootNamespace>
-    <Version>1.6.0</Version>
+    <Version>1.7.0</Version>
     <DefaultItemExcludes>$(DefaultItemExcludes);tests/**</DefaultItemExcludes>
     <!-- Lightweight runtime knobs (InvariantGlobalization removed: breaks WPF TextBox input) -->
     <DebuggerSupport>false</DebuggerSupport>
@@ -24,6 +24,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="NAudio.Wasapi" Version="2.4.0" />
     <Resource Include="icon.ico" />
     <InternalsVisibleTo Include="MusicWidget.Regression" />
   </ItemGroup>

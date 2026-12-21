@@ -8,6 +8,7 @@ namespace MusicWidget;
 public sealed class TrayIcon : IDisposable
 {
     private readonly NotifyIcon _icon;
+    private Action? _notification;
 
     public TrayIcon(Action onShow, Action onHide, Action onExit)
     {
@@ -24,13 +25,13 @@ public sealed class TrayIcon : IDisposable
             ContextMenuStrip = menu
         };
         _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) onShow(); };
+        _icon.BalloonTipClicked += (_, _) => _notification?.Invoke();
     }
 
     /// <summary>Show a tray balloon; clicking it runs <paramref name="onClick"/>.</summary>
     public void Notify(string title, string text, Action onClick)
     {
-        void Handler(object? s, EventArgs e) { _icon.BalloonTipClicked -= Handler; onClick(); }
-        _icon.BalloonTipClicked += Handler;
+        _notification = onClick;
         _icon.ShowBalloonTip(8000, title, text, ToolTipIcon.Info);
     }
 

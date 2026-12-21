@@ -57,6 +57,7 @@ public sealed class MediaService : IDisposable
         _session.PlaybackInfoChanged -= OnPlaybackChanged;
         _session.TimelinePropertiesChanged -= OnTimelineChanged;
         _timeline = new PlaybackTimeline();
+        CanSeek = false;
         _session = null;
         _metadata = null;
     }
@@ -177,12 +178,33 @@ public sealed class MediaService : IDisposable
     public async Task NextAsync() { if (_session is not null) try { await _session.TrySkipNextAsync(); } catch { } }
     public async Task PreviousAsync() { if (_session is not null) try { await _session.TrySkipPreviousAsync(); } catch { } }
 
+    internal bool CanSeek { get; private set; }
+    internal int Revision => _revision;
+
+    internal async Task SeekAsync(TimeSpan position)
+    {
+        if (_session is not { } session || !CanSeek) return;
+        try
+        {
+            var timeline = session.GetTimelineProperties();
+            var target = timeline.StartTime + position;
+            if (timeline.MaxSeekTime > timeline.MinSeekTime)
+                target = TimeSpan.FromTicks(Math.Clamp(target.Ticks, timeline.MinSeekTime.Ticks, timeline.MaxSeekTime.Ticks));
+            await session.TryChangePlaybackPositionAsync(target.Ticks);
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            Trace.WriteLine($"Media session rejected seek: {ex.GetType().Name}");
+        }
+    }
+
     public (bool IsPlaying, TimeSpan Position, TimeSpan Duration)? PollTimeline()
     {
         if (_session is null) return null;
         try
         {
             var info = _session.GetPlaybackInfo();
+            CanSeek = info.Controls.IsPlaybackPositionEnabled;
             var playing = info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
             try
             {

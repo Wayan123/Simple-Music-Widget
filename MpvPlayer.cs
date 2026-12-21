@@ -22,17 +22,18 @@ internal sealed class MpvPlayer : DirectPlayer
             @"--input-ipc-server=\\.\pipe\" + name, "--" }) StartInfo.ArgumentList.Add(arg);
     }
 
-    protected override async Task<MediaSnapshot?> ExchangeAsync(Transport? command, CancellationToken token)
+    protected override async Task<MediaSnapshot?> ExchangeAsync(PlayerCommand? command, CancellationToken token)
     {
         if (_reader is null)
         {
             await _pipe.ConnectAsync(9000, token).ConfigureAwait(false);
             _reader = new StreamReader(_pipe, Encoding.UTF8, false, 4096, leaveOpen: true);
         }
-        if (command is not null)
+        if (command is { } pending)
         {
-            var action = command switch
+            var action = pending.Action switch
             {
+                Transport.Seek => new[] { "seek", pending.Seconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture), "absolute+exact" },
                 Transport.Toggle => new[] { "cycle", "pause" },
                 Transport.Next => new[] { "playlist-next", "force" },
                 _ => new[] { "playlist-prev", "weak" }

@@ -179,7 +179,17 @@ class Widget(Gtk.ApplicationWindow):
         detail.add(self.artist)
         clock = box(gap=7)
         detail.add(clock)
-        self.progress = Gtk.ProgressBar(valign=Gtk.Align.CENTER)
+        self.position = self.duration = 0
+        self.scrubbing = self.syncing = False
+        self.seek_target = None
+        self.progress = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 5)
+        self.progress.set_draw_value(False)
+        self.progress.set_round_digits(-1)
+        self.progress.set_name('timeline')
+        self.progress.connect('button-press-event', self.begin_seek)
+        self.progress.connect('button-release-event', self.end_seek)
+        self.progress.connect('grab-broken-event', self.cancel_seek)
+        self.progress.connect('value-changed', self.seek_changed)
         self.elapsed = Gtk.Label(label='0:00', xalign=1)
         self.elapsed.set_name('elapsed')
         clock.pack_start(self.progress, True, True, 0)
@@ -197,9 +207,17 @@ class Widget(Gtk.ApplicationWindow):
         self.volume.set_value(75)
         self.volume.set_value_pos(Gtk.PositionType.RIGHT)
         self.volume.set_digits(0)
-        self.volume.set_no_show_all(True)
+        self.volume.connect('format-value', lambda _, value: f'{value:.0f}%')
         self.volume.connect('value-changed', self.set_volume)
-        detail.add(self.volume)
+        self.volume_panel = box(gap=6)
+        self.volume_panel.pack_start(self.volume, True, True, 0)
+        self.boost = Gtk.CheckButton(label='Boost')
+        self.boost.connect('toggled', self.toggle_boost)
+        self.volume_panel.add(self.boost)
+        detail.add(self.volume_panel)
+        self.volume_panel.show_all()
+        self.volume_panel.hide()
+        self.volume_panel.set_no_show_all(True)
         self.panel = box(True, 5)
         self.root.pack_start(self.panel, False, False, 0)
         self.query = Gtk.SearchEntry()
@@ -370,6 +388,9 @@ class Widget(Gtk.ApplicationWindow):
         self.language.set_label(self.tr('ID', 'EN'))
         self.appearance.set_text(self.tr('Appearance', 'Tampilan'))
         self.glass.set_label('Glass')
+        self.boost.set_tooltip_text(self.tr('Built-in player: allow up to 200%', 'Pemutar bawaan: hingga 200%'))
+        self.progress.get_accessible().set_name(self.tr('Playback position', 'Posisi pemutaran'))
+        self.volume.get_accessible().set_name(self.tr('Player volume', 'Volume pemutar'))
         self.pin.set_label(self.tr('Always on top', 'Selalu di atas'))
         self.scrolling.set_label(self.tr('Scroll text', 'Teks berjalan'))
         self.eq_hint.set_text(self.tr('Built-in player only · Applies on next play or replay.',
@@ -431,8 +452,11 @@ class Widget(Gtk.ApplicationWindow):
         self.resize(399 if self.get_size().width > 460 else 580, 1)
 
     def show_volume(self):
-        self.volume.set_visible(not self.volume.get_visible())
+        self.volume_panel.set_visible(not self.volume_panel.get_visible())
         self.resize(self.get_size().width, 1)
+
+    def toggle_boost(self, button):
+        self.volume.set_range(0, 200 if button.get_active() else 100)
 
     def set_volume(self, slider):
         if self.session and self.session.kind == 'internal':
@@ -599,7 +623,7 @@ class Widget(Gtk.ApplicationWindow):
             self.failed(exc.filename or self.source_name(kind))
             return
         if kind != 'internal':
-            self.volume.hide()
+            self.volume_panel.hide()
             for button in (self.loop, self.repeat, self.volume_button):
                 button.set_sensitive(False)
 
@@ -642,12 +666,55 @@ class Widget(Gtk.ApplicationWindow):
         self.title.set(title)
         self.artist.set(state.artist or source)
         self.set_playing(state.playing)
-        fraction = state.position / state.duration if state.duration > 0 else 0
-        self.progress.set_fraction(max(0, min(1, fraction)))
+        target = (self.session or self.external.target, state.track_id, title)
+        enabled = state.seekable and state.duration > 0
+        if self.seek_target != target or not enabled:
+            self.scrubbing = False
+        self.seek_target = target
+        self.progress.set_sensitive(enabled)
+        self.position, self.duration = state.position, state.duration
+        if not self.scrubbing:
+            self.sync_progress()
+
+    def sync_progress(self):
+        self.syncing = True
+        maximum = self.duration or 1
+        if self.progress.get_adjustment().get_upper() != maximum:
+            self.progress.set_range(0, maximum)
+        self.progress.set_value(self.position if self.duration else 0)
+        self.syncing = False
+        self.show_time(self.position)
+
+    def show_time(self, position):
         def clock(seconds):
             m, s = divmod(int(max(0, seconds)), 60)
             return f'{m}:{s:02}'
-        self.elapsed.set_text(clock(state.position) + (' / ' + clock(state.duration) if state.duration else ''))
+        self.elapsed.set_text(clock(position) + (' / ' + clock(self.duration) if self.duration else ''))
+
+    def begin_seek(self, slider, event):
+        if event.button == 1:
+            self.scrubbing = True
+
+    def end_seek(self, slider, event):
+        if self.scrubbing and event.button == 1:
+            self.scrubbing = False
+            self.seek_changed(slider)
+
+    def cancel_seek(self, *_):
+        self.scrubbing = False
+        self.sync_progress()
+
+    def seek_changed(self, slider):
+        if self.syncing or not slider.get_sensitive():
+            return
+        seconds = min(slider.get_value(), max(0, self.duration - .1))
+        self.show_time(seconds)
+        if self.scrubbing:
+            return
+        if self.session:
+            self.session.send('seek', seconds)
+        elif self.seek_target and self.external.target == self.seek_target[0]:
+            self.external.send('seek', seconds, self.seek_target[1])
 
     def set_playing(self, playing):
         if self.playing != playing:
@@ -678,8 +745,11 @@ class Widget(Gtk.ApplicationWindow):
         self.title.set(self.tr('No media playing', 'Tidak ada yang diputar'))
         self.artist.set(self.tr('Open a file or search YouTube', 'Buka berkas atau cari di YouTube'))
         self.source.set_text('Music Widget')
-        self.progress.set_fraction(0)
-        self.elapsed.set_text('0:00')
+        self.seek_target = None
+        self.scrubbing = False
+        self.position = self.duration = 0
+        self.progress.set_sensitive(False)
+        self.sync_progress()
 
     def stop(self):
         if self.session:

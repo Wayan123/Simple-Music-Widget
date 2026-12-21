@@ -7,7 +7,7 @@
 **A compact now-playing widget for Windows and Linux.**
 Control apps and browsers through Windows SMTC or Linux MPRIS, or open local files directly in VLC or mpv.
 
-**[Download Music Widget v1.6.0 for Windows x64][win-160]** · 75.25 MB · [Previous version: v1.5.0][win-150]
+**[Download Music Widget v1.7.0 for Windows x64][win-170]** · 75.43 MB · Previous versions: [v1.6.0][win-160] · [v1.5.0][win-150]
 
 **[Download v1.6.0 for Ubuntu / Debian (.deb)](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.6.0/music-widget_1.6.0_all.deb)** · [Portable Linux archive](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.6.0/music-widget-1.6.0-linux.tar.gz) · [Linux setup](#linux)
 
@@ -29,7 +29,8 @@ Music Widget follows compatible media players using **SMTC** on Windows and **MP
 - 🌐 **Bilingual UI** — English by default with a compact `ID/EN` toggle saved between sessions.
 - 📰 **Auto-scrolling track text** — long titles and artist names scroll smoothly from right to left so the full text remains readable.
 - 🎛️ **Universal control** — prev / play-pause / next + live progress bar for any source.
-- 🔊 **Hideable widget volume slider** — adjust the widget-owned local/YouTube player volume safely, then hide it to keep the overlay minimal.
+- **Seek** by clicking the timeline or dragging to preview a time and releasing. With the timeline focused, Left and Right move five seconds. Paused tracks stay paused. Streams without a known duration and players that do not expose seeking remain read-only.
+- **Volume and Boost** control only the built-in player, never system volume. Boost is off at startup. Enable it to raise the slider limit from 100% to 200%. A peak limiter reduces clipping; start low, especially with headphones.
 - 📁 **Broad local media support** — play common audio/video containers (`mp3`, `mp4`, `mkv`, `webm`, `flac`, `ogg`, and more) by extracting audio when needed.
 - 🔎 **YouTube search & play (audio only)** — no browser needed, with clean music-template previews and a hideable results/history list.
 - 🕘 **History** — past searches autocomplete; played tracks are saved and replayable.
@@ -38,7 +39,7 @@ Music Widget follows compatible media players using **SMTC** on Windows and **MP
 - 🗑️ **One-tap delete** — remove any history item with its little ✕.
 - 🚀 **Auto-start + optional auto-show**: runs at boot and appears when music plays, unless you explicitly Hide or Minimize it.
 - 🙈 **Hide, Minimize, restore, and resize**: Hide/Minimize stays in the tray until an explicit summon. Resize horizontally with either edge grip; expand/restore preserves your previous width and dragged position.
-- 🔔 **Update notifications** — checks GitHub Releases and notifies when a new app version is available.
+- **Windows updates**: check for new releases, download in the background and install when you exit from the tray.
 
 ---
 
@@ -54,7 +55,19 @@ Music Widget follows compatible media players using **SMTC** on Windows and **MP
 
 ---
 
-## Settings in v1.6.0
+## Windows updates in v1.7.0
+
+If you use v1.6.0 or earlier, [install v1.7.0][win-170] once to enable automatic updates. If the widget already shows v1.7.0, you do not need to reinstall it.
+
+Open **Settings → Updates**. The widget checks GitHub at startup, every 12 hours while running and when you choose **Check for updates**.
+
+- **Automatic** (default): download in the background and install when you select **Exit** from the tray. Hiding or minimizing the widget does not install anything.
+- **Ask first**: download in the background, then wait for **Install and restart**.
+- **Manual**: notify only. Choose **Download**, then **Install and restart**.
+
+The widget checks a signed manifest and the ZIP size and SHA-256 before applying an update. It keeps settings and history outside the application folder, preserves the uninstaller and restores the previous files if the new window fails its startup check. Windows needs the system OpenSSH client with `ssh-keygen -Y verify`. Portable copies, developer builds and unsupported installations use the release page instead. If Drive returns a warning or quota page, the widget will not install it.
+
+## Appearance and sound
 
 The header shows the running build version. Open the gear button to choose Graphite, Light or Ocean, keep the window above others, or turn scrolling text off. Glass makes the background translucent without fading the controls. It needs a compositing desktop on Linux. Close settings with the gear or Esc to save. Reset restores appearance and sound defaults without clearing history.
 
@@ -69,7 +82,7 @@ On Windows, the status under the title distinguishes connecting to YouTube from 
 1. **Play music in an SMTC app** — for example, YouTube in Chrome or Edge. Available controls, artwork and timeline depend on what the player publishes. Players that only listen to global media keys, without publishing an SMTC session, cannot be detected.
 2. **Open local media** — click the file button. Choose **Built-in player** for audio only, or **Open with VLC** / **Open with mpv** for one or more files. Install the chosen player first; its executable must be registered in Windows App Paths or on PATH.
 3. **Search YouTube** — click 🔎, type a song, press Enter. Pick a result to play its audio right inside the widget (no browser).
-4. **Use volume safely** — click the volume icon only when needed, move the **Vol** slider, then hide it again for a compact widget.
+4. **Adjust volume** using the speaker button. Enabling **Boost** does not raise the current volume. Disabling it caps the level at 100%. Volume changes apply to the playing audio without reopening the track. Seeking beyond the buffer can still require a short wait.
 5. **Read long tracks** — hover to read the full title or artist. Long text scrolls unless Windows animations are disabled.
 6. **Play all** — hit **▶ Play all** to queue the whole list; it auto-advances track to track.
 7. **History**: use **List** to show/hide the list and switch with **Results** / **History**. Results retains the latest completed search independently of history and autocomplete suggestions.
@@ -105,22 +118,24 @@ winget install Microsoft.DotNet.SDK.8
 
 ### Recommended: Windows installer `.exe`
 
-Both installers download from Google Drive. GitHub hosts the [release notes](https://github.com/Wayan123/Simple-Music-Widget/releases) and Linux packages, not the Windows installers.
+Windows installers download from Google Drive. GitHub hosts the [release notes](https://github.com/Wayan123/Simple-Music-Widget/releases) and Linux packages, not the Windows installers.
 
 | Windows x64 installer | Size | SHA-256 |
 |---|---:|---|
+| [MusicWidgetSetup-1.7.0-win-x64.exe][win-170] | 75.43 MB | `d98bed2c82705a777df2e38d1e0d4c52198637aaffcc560a0f912ae43c16e6e3` |
 | [MusicWidgetSetup-1.6.0-win-x64.exe][win-160] | 75.25 MB | `25f68119ef82fa526f941f5c2814c25b8fde79db3686cf0406cc326b7123a508` |
 | [MusicWidgetSetup-1.5.0-win-x64.exe][win-150] | 75.22 MB | `e9c90a7a1cb86ce5064cce5c8d6747c9468c2703ea3de0c96812a625a99af84e` |
 
+[win-170]: https://drive.usercontent.google.com/download?id=1EwfD0vxorxrO3D8Qj6SZsXxseFR43xwB&export=download&confirm=t
 [win-160]: https://drive.usercontent.google.com/download?id=1Hptn5z1n-S0xT2pXDF8OyhOmnIziI0jU&export=download&confirm=t
 [win-150]: https://drive.usercontent.google.com/download?id=107pF8593Yw2TPKaNXQNiBItn4YN_1B58&export=download&confirm=t
 
 Release installers are self-contained for Windows x64, so users do not need to install the .NET Desktop Runtime separately. The installer is per-user (no admin required), adds a Start Menu shortcut, supports uninstall from Windows Settings, and can optionally add Desktop/Startup shortcuts when built with Inno Setup.
 
-Google Drive may ask for confirmation. Before running the installer, check its hash in PowerShell. For the previous version, replace `1.6.0` with `1.5.0`:
+Google Drive may ask for confirmation. Before running the installer, check its hash in PowerShell. For an older version, use the matching filename from the table:
 
 ```powershell
-Get-FileHash "$HOME\Downloads\MusicWidgetSetup-1.6.0-win-x64.exe" -Algorithm SHA256
+Get-FileHash "$HOME\Downloads\MusicWidgetSetup-1.7.0-win-x64.exe" -Algorithm SHA256
 ```
 
 Compare the result with the matching row above. If the hash differs, do not run the file. Otherwise, run the installer and open **Music Widget** from the Start Menu.
@@ -172,6 +187,11 @@ Run `powershell -NoProfile -File scripts/regression-window-controls.ps1 -Suite Y
 
 Use `-Suite Chrome` or `-Suite Edge` to compare the progress bar with a real audio element playing a temporary silent file in a disposable browser profile. `-Suite VLC` and `-Suite mpv` launch the selected player with silent WAV and tagged FLAC fixtures. They exercise direct controls, title, artist, progress, source changes and player exit without SMTC discovery. Run one suite at a time with other playback idle. None is part of the default offline checks.
 
+### Changes in v1.7.0
+
+- Windows adds selectable update modes, download progress and installation on tray exit. The update controls are available in English and Indonesian.
+- Windows and Linux add a seekable timeline and optional volume boost for built-in playback.
+
 ### Changes in v1.6.0
 
 - Windows checks a direct audio stream first. If that format is unavailable or the address is rejected, it falls back to standard extraction.
@@ -206,7 +226,7 @@ An already-running widget is not hot-reloaded by a build. Exit that instance thr
 
 ## 🧠 How it stays "one widget for all"
 
-Browser and music-app controls use **SMTC** (`Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager`) when the app publishes a session. Direct VLC and mpv playback takes precedence until that player closes. For built-in YouTube playback, `yt-dlp` resolves the audio stream and `ffmpeg` bridges it into a local file that WPF `MediaPlayer` plays.
+Browser and music-app controls use **SMTC** (`Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager`) when the app publishes a session. Direct VLC and mpv playback takes precedence until that player closes. For built-in YouTube playback, `yt-dlp` resolves the audio stream and `ffmpeg` buffers it locally. Windows uses Media Foundation and shared-mode WASAPI through NAudio for built-in playback.
 
 > ⚠️ Playing YouTube audio outside a browser is against YouTube's ToS and can break when YouTube changes. Keep `yt-dlp` and `ffmpeg` updated through your package manager, for example `winget upgrade yt-dlp.yt-dlp Gyan.FFmpeg`.
 
@@ -230,7 +250,7 @@ The app does not upload history to any service. YouTube search/playback uses you
 |------|------|
 | `MediaService.cs` | SMTC wrapper: read active session, snapshot, prev/play/next |
 | `DirectPlayer.cs`, `MpvPlayer.cs` | Direct VLC HTTP and mpv IPC sessions |
-| `LocalPlayer.cs` | MediaPlayer for local files & YouTube (ffmpeg bridge), loop, queue events |
+| `LocalPlayer.cs`, `LiveGain.cs` | Local and YouTube playback, volume, limiter, loop and queue events |
 | `YouTubeService.cs` | yt-dlp search + audio-URL resolve; yt-dlp/ffmpeg path resolve |
 | `HistoryStore.cs` | JSON persistence for searches & played tracks |
 | `UpdateService.cs` | GitHub Releases version checker |
@@ -250,10 +270,12 @@ The app does not upload history to any service. YouTube search/playback uses you
 ## 📦 Releasing a new version (maintainer)
 
 1. Bump `<Version>` in `MusicWidget.csproj`, run the regression suite and [build the Windows packages locally](#build-release-artifacts).
-2. Upload the Windows installer to Google Drive. Give anyone with the link **Viewer** access. Keep a separate file for each version so older links still match their checksums.
+2. Upload the self-contained Windows EXE and portable ZIP to Google Drive as separate files. Give anyone with the link **Viewer** access. Keep each version at its own file IDs.
 3. Download without signing in and compare the SHA-256 with the local `dist/` checksum. Update the download links, size, filename, hash and change notes in this README before merging to `main`.
-4. Tag the verified `main` commit with the matching `vX.Y.Z` version. Publish a Windows release with the Google Drive link, filename and SHA-256 in its notes. Do not attach Windows binaries or upload installer artifacts to Actions.
+4. Tag the verified `main` commit with the matching `vX.Y.Z` version. Run `python3 scripts/sign-windows-update.py DRIVE_ZIP_FILE_ID --key ~/.ssh/id_ed25519_github_signing.pub` with the release key loaded into your SSH agent. Attach **only** `dist/MusicWidget-win-x64.update.json` to the Windows release before publishing. Include the Drive EXE link, filename and SHA-256 in the notes. Never attach Windows binaries. The manifest is signed in the `music-widget-win-x64` namespace. If the signing key changes, existing clients will require a trusted manual upgrade.
 5. Keep the Windows release marked **Latest** for the Windows updater. Publish Linux packages under `linux-vX.Y.Z` without marking them latest. Attach the `.deb`, `.tar.gz`, SHA-256 manifest and its SSH signature to that release, not to the source tree.
+
+On WSL, after the self-contained build, run `sh scripts/test-windows-update.sh --live`. It uses a temporary signing key and isolated app folder, checks the public GitHub feed, and exercises the update with the local ZIP. The live check does not install anything on the desktop.
 
 ---
 
@@ -288,11 +310,11 @@ sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 mpv
 
 ```sh
 sh linux/build.sh
-sudo apt install ./dist/music-widget_1.6.0_all.deb
+sudo apt install ./dist/music-widget_1.7.0_all.deb
 music-widget
 ```
 
-Alternatively, extract `dist/music-widget-1.6.0-linux.tar.gz` and run `./music-widget-1.6.0/widget.py` with the same system dependencies. Keep generated packages in `dist/` until publishing them to GitHub Releases.
+Alternatively, extract `dist/music-widget-1.7.0-linux.tar.gz` and run `./music-widget-1.7.0/widget.py` with the same system dependencies. Keep generated packages in `dist/` until publishing them to GitHub Releases.
 
 ### Linux checks
 

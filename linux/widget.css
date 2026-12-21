@@ -39,13 +39,16 @@
     caret-color: white;
 }
 #widget entry:focus, #widget button:focus { border-color: #73dda0; }
-#widget progressbar trough, #widget scale trough { min-height: 4px; background: #484e4b; border: none; }
-#widget progressbar progress, #widget scale highlight { min-height: 4px; background: #35ca73; border: none; }
+#widget scale trough { min-height: 4px; background: #484e4b; border: none; }
+#widget scale highlight { min-height: 4px; background: #35ca73; border: none; }
+#widget #timeline { padding: 7px 5px; }
+#widget #timeline slider { min-width: 10px; min-height: 10px; margin: -4px; opacity: 0; }
+#widget #timeline:hover slider, #widget #timeline:focus slider { opacity: 1; }
 #widget scale { color: white; }
 #widget.ocean, #widget.ocean viewport, #widget.ocean scrolledwindow { background: #0d2838; }
 #widget.ocean #art { background-image: linear-gradient(140deg, #168ebc, #103d5c); }
 #widget.ocean button.active { color: #a2eaff; background: #17495c; }
-#widget.ocean progressbar progress, #widget.ocean scale highlight { background: #80e1ff; }
+#widget.ocean scale highlight { background: #80e1ff; }
 #widget.light, #widget.light viewport, #widget.light scrolledwindow {
     background: #f6f8f7;
     color: #15241f;
@@ -60,8 +63,8 @@
 #widget.light button.active { color: #005837; background: #cde9dc; }
 #widget.light button:disabled { color: #919993; }
 #widget.light entry:focus, #widget.light button:focus { border-color: #006641; }
-#widget.light progressbar trough, #widget.light scale trough { background: #c9d4ce; }
-#widget.light progressbar progress, #widget.light scale highlight { background: #006641; }
+#widget.light scale trough { background: #c9d4ce; }
+#widget.light scale highlight { background: #006641; }
 #widget.glass { box-shadow: inset 0 0 0 1px rgba(255,255,255,.4); }
 #widget.graphite.glass { background: rgba(30,31,32,.82); }
 #widget.light.glass { background: rgba(246,248,247,.82); }

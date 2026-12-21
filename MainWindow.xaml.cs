@@ -86,7 +86,9 @@ public partial class MainWindow : Window
     public MainWindow() : this(new HistoryStore(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MusicWidget"))) { }
 
-    public MainWindow(HistoryStore history)
+    public MainWindow(HistoryStore history) : this(history, false) { }
+
+    internal MainWindow(HistoryStore history, bool probe)
     {
         _history = history;
         _languageFile = Path.Combine(history.DirectoryPath, "language.txt");
@@ -105,7 +107,7 @@ public partial class MainWindow : Window
         // Boot auto-start (from Startup shortcut) stays hidden until music; manual launch shows now.
         _autoStart = Environment.GetCommandLineArgs().Any(a =>
             a.Equals("--autostart", StringComparison.OrdinalIgnoreCase));
-        Loaded += OnLoaded;
+        if (!probe) Loaded += OnLoaded;
         Closed += OnClosed;
         _timer.Tick += OnTick;
         IsVisibleChanged += (_, _) =>
@@ -126,6 +128,8 @@ public partial class MainWindow : Window
     private void OnClosed(object? sender, EventArgs e)
     {
         _closed = true;
+        _updateTimer.Stop();
+        _updateRequest?.Cancel();
         SaveSettings();
         _timer.Stop();
         _searchGeneration++;
@@ -144,7 +148,7 @@ public partial class MainWindow : Window
     {
         Loaded -= OnLoaded;
         PositionNearTray();
-        _tray = new TrayIcon(onShow: SummonWidget, onHide: HideManually, onExit: () => System.Windows.Application.Current.Shutdown());
+        _tray = new TrayIcon(onShow: SummonWidget, onHide: HideManually, onExit: () => ExitWidget());
         if (_autoStart) Hide();          // boot: wait for music
         else SummonWidget();             // manual launch: show immediately (usable even when idle)
 
@@ -156,7 +160,7 @@ public partial class MainWindow : Window
         };
         _timer.IsEnabled = IsVisible;
         UpdateVolumeDisplay();
-        _ = CheckUpdatesAsync();
+        StartUpdates();
         try
         {
             await _media.InitializeAsync();
@@ -217,6 +221,9 @@ public partial class MainWindow : Window
         VolumeToggleBtn.ToolTip = Text("Show/hide volume", "Tampilkan/sembunyikan volume");
         VolumeSlider.ToolTip = Text("Drag to adjust volume", "Geser untuk mengatur volume");
         VolumeLabel.Text = Text("Vol", "Vol");
+        Boost.ToolTip = Text("Built-in player: allow up to 200%", "Pemutar bawaan: hingga 200%");
+        System.Windows.Automation.AutomationProperties.SetName(Progress, Text("Playback position", "Posisi pemutaran"));
+        System.Windows.Automation.AutomationProperties.SetName(VolumeSlider, Text("Player volume", "Volume pemutar"));
         TabResults.Content = Text("Results", "Hasil");
         TabPlayed.Content = Text("History", "Riwayat");
         PlayAllBtn.Content = Text("\u25B6 Play all", "\u25B6 Putar semua");
@@ -231,15 +238,6 @@ public partial class MainWindow : Window
         _language = IsIndonesian ? UiLanguage.En : UiLanguage.Id;
         SaveLanguage();
         ApplyLanguage();
-    }
-
-    private async Task CheckUpdatesAsync()
-    {
-        var tag = await UpdateService.CheckAsync();
-        if (tag is not null)
-            _tray?.Notify("Music Widget", Text($"New version {tag} is available. Click to update.",
-                                             $"Versi baru {tag} tersedia. Klik untuk update."),
-                          UpdateService.OpenReleasesPage);
     }
 
     private void AttachLocalPlayerHandlers(LocalPlayer player)
@@ -286,7 +284,7 @@ public partial class MainWindow : Window
         _queueIndex = -1;
         _pendingFile = null;
         _durationSec = 0;
-        Progress.Value = 0;
+        UpdateProgress(0);
         PlayBtn.Content = "\uE768";
     }
 
@@ -319,9 +317,9 @@ public partial class MainWindow : Window
             SetArtistText("");
             Source.Text = Text("Music", "Musik");
             Art.Source = null;
-            Progress.Value = 0;
-            PlayBtn.Content = "\uE768"; // play glyph
             _durationSec = 0;
+            UpdateProgress(0);
+            PlayBtn.Content = "\uE768"; // play glyph
             if ((suppressAutoShow || (!SettingsPanel.IsVisible && !SearchPanel.IsVisible)) && IsVisible) Hide();
             return;
         }
@@ -342,20 +340,84 @@ public partial class MainWindow : Window
         SetArtistText(s.Artist);
         Art.Source = s.Thumbnail;
         PlayBtn.Content = s.IsPlaying ? "\uE769" : "\uE768"; // pause : play
+        if (Progress.IsMouseCaptured && (_seekTitle != TitleText.Text || (!_ownedPlaybackActive && _seekRevision != _media.Revision)))
+            Progress.ReleaseMouseCapture();
         _durationSec = s.Duration.TotalSeconds;
         UpdateProgress(s.Position.TotalSeconds);
     }
 
+    private bool _syncingProgress;
+    private int _seekRevision;
+    private string? _seekTitle;
+
     private void UpdateProgress(double posSec)
     {
-        Progress.Value = _durationSec > 0 ? Math.Clamp(posSec / _durationSec, 0, 1) : 0;
+        var enabled = _durationSec > 0 && (_ownedPlaybackActive ? _direct != null || _local?.CanSeek == true : _media.CanSeek);
+        if (!enabled && Progress.IsMouseCaptured) Progress.ReleaseMouseCapture();
+        if (Progress.IsMouseCaptured) return;
+        if (Progress.IsEnabled != enabled) Progress.IsEnabled = enabled;
+        if (enabled && Progress.SmallChange != 5 / _durationSec)
+        {
+            Progress.SmallChange = 5 / _durationSec;
+            Progress.LargeChange = 15 / _durationSec;
+        }
+        var fraction = _durationSec > 0 ? Math.Clamp(posSec / _durationSec, 0, 1) : 0;
+        if (Progress.Value == fraction) return;
+        _syncingProgress = true;
+        try { Progress.Value = fraction; }
+        finally { _syncingProgress = false; }
+    }
+
+    private void BeginSeek(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        Progress.Focus();
+        _seekRevision = _media.Revision;
+        _seekTitle = TitleText.Text;
+        if (Progress.CaptureMouse()) PreviewPosition(e);
+    }
+
+    private void MoveSeek(object sender, MouseEventArgs e)
+    {
+        if (Progress.IsMouseCaptured) PreviewPosition(e);
+    }
+
+    private void PreviewPosition(MouseEventArgs e)
+    {
+        Progress.Value = Math.Clamp(e.GetPosition(Progress).X / Progress.ActualWidth, 0, 1);
+        static string Clock(double seconds) => $"{(int)(seconds / 60)}:{(int)seconds % 60:00}";
+        SetMarqueeText(ArtistText, ArtistTransform, ArtistCopy, $"{Clock(Progress.Value * _durationSec)} / {Clock(_durationSec)}");
+    }
+
+    private void EndSeek(object sender, MouseButtonEventArgs e)
+    {
+        if (!Progress.IsMouseCaptured) return;
+        e.Handled = true;
+        PreviewPosition(e);
+        Progress.ReleaseMouseCapture();
+        if (_ownedPlaybackActive || _seekRevision == _media.Revision) CommitSeek();
+    }
+
+    private void CancelSeek(object sender, MouseEventArgs e) => RefreshArtist();
+
+    private void SeekChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_syncingProgress && Progress is { IsEnabled: true, IsMouseCaptured: false }) CommitSeek();
+    }
+
+    private void CommitSeek()
+    {
+        var seconds = Math.Min(Progress.Value * _durationSec, Math.Max(0, _durationSec - .1));
+        if (_direct is not null) _direct.Send(Transport.Seek, seconds);
+        else if (_ownedPlaybackActive) _local?.Seek(TimeSpan.FromSeconds(seconds));
+        else _ = _media.SeekAsync(TimeSpan.FromSeconds(seconds));
     }
 
     private void SetTitleText(string? text) => SetMarqueeText(TitleText, TitleTransform, TitleCopy, text);
     private void SetArtistText(string? text)
     {
         _artist = text;
-        RefreshArtist();
+        if (!Progress.IsMouseCaptured) RefreshArtist();
     }
 
     private void SetLoadStage(LoadStage stage)
@@ -933,7 +995,7 @@ public partial class MainWindow : Window
         _local?.Stop();
         _ownedPlaybackActive = true;
         _durationSec = 0;
-        Progress.Value = 0;
+        UpdateProgress(0);
         PlayBtn.Content = "\uE768";
         Art.Source = null;
         SetTitleText(r.Title);
@@ -1036,13 +1098,16 @@ public partial class MainWindow : Window
     {
         if (_updatingVolumeUi || VolumeText is null || VolumeSlider is null) return;
 
-        // Root-cause fix: do not call CoreAudio/native SetMasterVolumeLevelScalar here.
-        // The previous implementation crashed with AccessViolation inside coreclr.dll on
-        // some Windows audio endpoints. This slider is intentionally widget-player volume.
-        var target = Math.Clamp(e.NewValue / 100.0, 0, 1);
+        var target = Math.Round(e.NewValue) / 100.0;
         _widgetVolume = target;
         if (_local is not null) _local.Volume = target;
         UpdateVolumeDisplay(target);
+    }
+
+    private void OnBoost(object sender, RoutedEventArgs e)
+    {
+        if (Boost.IsChecked != true && VolumeSlider.Value > 100) VolumeSlider.Value = 100;
+        VolumeSlider.Maximum = Boost.IsChecked == true ? 200 : 100;
     }
 
     private void UpdateVolumeDisplay(double? level = null)
@@ -1053,7 +1118,8 @@ public partial class MainWindow : Window
         _updatingVolumeUi = true;
         try
         {
-            var percent = Math.Clamp(Math.Round(level.Value * 100), 0, 100);
+            var percent = Math.Clamp(Math.Round(level.Value * 100), 0, VolumeSlider.Maximum);
+            VolumeText.SetResourceReference(ForegroundProperty, percent > 100 ? "Accent" : "Muted");
             VolumeSlider.Value = percent;
             VolumeText.Text = $"{percent:0}%";
         }

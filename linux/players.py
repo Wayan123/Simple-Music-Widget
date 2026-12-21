@@ -19,7 +19,7 @@ from urllib.parse import unquote
 
 from gi.repository import Gio, GLib
 
-MPV_PROPERTIES = ('filename', 'metadata', 'pause', 'duration', 'time-pos')
+MPV_PROPERTIES = ('filename', 'metadata', 'pause', 'duration', 'time-pos', 'seekable')
 MPV_QUERY = b''.join(json.dumps({'command': ['get_property', prop], 'request_id': i}).encode() + b'\n'
                      for i, prop in enumerate(MPV_PROPERTIES, 1))
 
@@ -43,6 +43,8 @@ class Snapshot:
     playing: bool
     position: float
     duration: float
+    seekable: bool = True
+    track_id: str = ''
 
 
 def terminate(process):
@@ -95,15 +97,20 @@ class Search:
         cancel_download(self.process)
 
 
-def equalizer_filter(eq):
-    bass, mid, treble = eq
-    return (f'aresample=44100,bass=f=120:g={bass},equalizer=f=1000:t=q:w=1:g={mid},'
-            f'treble=f=6000:g={treble},alimiter=limit=0.95:level=0')
+def audio_filter(eq, volume):
+    chain = []
+    if any(eq):
+        bass, mid, treble = eq
+        chain.extend(['aresample=44100', f'bass=f=120:g={bass}', f'equalizer=f=1000:t=q:w=1:g={mid}',
+                      f'treble=f=6000:g={treble}'])
+    chain.extend([f'volume={max(100, volume)/100:g}', 'alimiter=limit=0.95:level=0'])
+    return '@boost:lavfi=[' + ','.join(chain) + ']'
 
 
 class Session:
     def __init__(self, kind, paths, volume, loop, callback, video='', eq=(0, 0, 0)):
         self.kind = kind
+        self.volume = volume
         self.download = None
         self.commands = queue.Queue()
         self.closed = threading.Event()
@@ -111,6 +118,7 @@ class Session:
         self.directory = tempfile.TemporaryDirectory(prefix='music-widget-')
         self.socket_path = self.directory.name + '/ipc'
         if kind == 'vlc':
+            self.vlc_duration = 0
             with socket.socket() as reservation:
                 reservation.bind(('127.0.0.1', 0))
                 self.port = reservation.getsockname()[1]
@@ -123,23 +131,22 @@ class Session:
             args = ['mpv', '--no-config', '--no-terminal', '--no-resume-playback', '--no-ytdl',
                     '--input-ipc-server=' + self.socket_path]
             if kind == 'internal':
-                args += ['--no-video', '--audio-display=no', f'--volume={volume}',
+                args += ['--no-video', '--audio-display=no', f'--volume={min(volume, 100)}',
                          '--loop-file=' + ('inf' if loop and not video else 'no')]
-                if any(eq):
-                    args.append('--af=lavfi=[' + equalizer_filter(eq) + ']')
+                args.append('--af=' + audio_filter(eq, volume))
             else:
                 args.append('--force-window=yes')
                 if os.environ.get('MUSIC_WIDGET_MPV_VO') == 'x11':
                     args.append('--vo=x11')
         try:
             if video:
-                # Let yt-dlp handle the HTTP stream; mpv reads audio, not a signed URL.
+                # A media pipe cannot seek beyond its buffer. Pass the URL through stdin, not argv.
                 stream = [*youtube_args(), '--quiet', '--no-progress', '--no-playlist', '--check-formats',
-                          '-f', 'bestaudio[ext=m4a]/bestaudio', '-o', '-', '--',
+                          '-f', 'bestaudio[ext=m4a]/bestaudio', '--print', 'urls', '--',
                           'https://www.youtube.com/watch?v=' + video]
                 self.download = subprocess.Popen(stream, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                                  stderr=subprocess.DEVNULL, start_new_session=True)
-                args.append('-')
+                args.append('--playlist=-')
             else:
                 args += ['--', *paths]
             self.process = subprocess.Popen(args, stdin=self.download.stdout if video else subprocess.DEVNULL,
@@ -178,7 +185,7 @@ class Session:
                     raise TimeoutError()
                 try:
                     if self.kind == 'vlc':
-                        snapshot = self._vlc(command[0])
+                        snapshot = self._vlc(*command)
                     else:
                         if reader is None:
                             if connection is None:
@@ -195,6 +202,9 @@ class Session:
                 if snapshot:
                     connected = True
                     GLib.idle_add(self.callback, self, snapshot, False)
+                elif not connected:
+                    self.closed.wait(.1)
+                    continue
                 try:
                     command = self.commands.get(timeout=.25)
                 except queue.Empty:
@@ -214,8 +224,11 @@ class Session:
                 download_failed = self.download is not None and self.download.poll() not in (None, 0)
                 GLib.idle_add(self.callback, self, None, error or download_failed or not connected or self.process.returncode != 0)
 
-    def _vlc(self, command):
+    def _vlc(self, command, value):
         action = {'toggle': 'pl_pause', 'previous': 'pl_previous', 'next': 'pl_next'}.get(command)
+        if command == 'seek' and self.vlc_duration:
+            # VLC accepts fractional percentages, not fractional seconds.
+            action = f'seek&val={100 * value / self.vlc_duration:.4f}%25'
         endpoint = '/requests/status.json' + ('?command=' + action if action else '')
         client = http.client.HTTPConnection('127.0.0.1', self.port, timeout=3)
         try:
@@ -231,16 +244,28 @@ class Session:
         tags = data.get('information', {}).get('category', {}).get('meta', {})
         name = unquote(tags.get('filename', ''))
         title = tags.get('title')
-        length = data.get('length', 0)
+        self.vlc_duration = length = data.get('length', 0)
         return Snapshot(title if title and title != name else Path(name).stem, tags.get('artist', ''),
                         'VLC', data['state'] == 'playing', length * data.get('position', 0), length)
 
     def _mpv(self, connection, reader, command, value):
-        if command:
+        def send(args):
+            connection.sendall(json.dumps({'command': args}).encode() + b'\n')
+
+        if command == 'volume':
+            # Adjust the existing lavfi volume stage. Replacing "af" drains the output buffer.
+            if value < 100:
+                send(['set_property', 'volume', value])
+            if max(value, self.volume) > 100:
+                send(['af-command', 'boost', 'volume', f'{max(100, value)/100:g}'])
+            if value >= 100 and self.volume < 100:
+                send(['set_property', 'volume', 100])
+            self.volume = value
+        elif command:
             actions = {'toggle': ['cycle', 'pause'], 'previous': ['playlist-prev', 'weak'],
-                       'next': ['playlist-next', 'force'], 'volume': ['set_property', 'volume', value],
+                       'next': ['playlist-next', 'force'], 'seek': ['seek', value, 'absolute+exact'],
                        'loop': ['set_property', 'loop-file', 'inf' if value else 'no']}
-            connection.sendall(json.dumps({'command': actions[command]}).encode() + b'\n')
+            send(actions[command])
         connection.sendall(MPV_QUERY)
         values = {}
         while len(values) < len(MPV_PROPERTIES):
@@ -255,7 +280,8 @@ class Session:
             return None
         tags = {k.lower(): v for k, v in (values['metadata'] or {}).items()}
         name = tags.get('title') or Path(values['filename'] or '').stem
-        return Snapshot(name, tags.get('artist', ''), 'mpv', not values['pause'], values['time-pos'], values['duration'] or 0)
+        return Snapshot(name, tags.get('artist', ''), 'mpv', not values['pause'], values['time-pos'],
+                        values['duration'] or 0, bool(values['seekable']))
 
 
 class Mpris:
@@ -309,8 +335,10 @@ class Mpris:
                 source = name.split('.')[3]
                 title = meta.get('xesam:title') or Path(unquote(meta.get('xesam:url', ''))).stem or source
                 selected = name
+                track_id = meta.get('mpris:trackid', '')
                 current = Snapshot(title, ', '.join(meta.get('xesam:artist', [])), source,
-                                   status == 'Playing', props.get('Position', 0)/1e6, meta.get('mpris:length', 0)/1e6)
+                                   status == 'Playing', props.get('Position', 0)/1e6, meta.get('mpris:length', 0)/1e6,
+                                   bool(props.get('CanSeek') and props.get('CanControl') and track_id), track_id)
                 if current.playing:
                     break
         except GLib.Error:
@@ -324,8 +352,13 @@ class Mpris:
             self.target = selected
             self.render(current)
 
-    def send(self, command):
+    def send(self, command, seconds=0, track_id=''):
         if self.target and self.bus:
-            method = {'toggle': 'PlayPause', 'next': 'Next', 'previous': 'Previous'}[command]
-            self.bus.call(self.target, self.path, self.interface, method, None, None,
+            args = None
+            if command == 'seek':
+                method = 'SetPosition'
+                args = GLib.Variant('(ox)', (track_id, round(seconds * 1e6)))
+            else:
+                method = {'toggle': 'PlayPause', 'next': 'Next', 'previous': 'Previous'}[command]
+            self.bus.call(self.target, self.path, self.interface, method, args, None,
                           Gio.DBusCallFlags.NO_AUTO_START, 1000, None, None)
