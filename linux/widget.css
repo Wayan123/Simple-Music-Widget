@@ -69,3 +69,5 @@
 #widget.graphite.glass { background: rgba(30,31,32,.82); }
 #widget.light.glass { background: rgba(246,248,247,.82); }
 #widget.ocean.glass { background: rgba(13,40,56,.82); }
+#widget.scenery #source, #widget.scenery #version, #widget.scenery #elapsed,
+#widget.scenery #artist, #widget.scenery #hint { color: inherit; }

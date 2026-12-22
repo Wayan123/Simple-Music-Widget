@@ -94,6 +94,7 @@ public partial class MainWindow : Window
         _languageFile = Path.Combine(history.DirectoryPath, "language.txt");
         _language = LoadLanguage();
         InitializeComponent();
+        _sceneryTimer.Tick += RotateScene;
         VersionLabel.Text = $"v{typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}";
         ApplySettings(WidgetSettings.Load(SettingsPath));
         PreviewKeyDown += (_, e) =>
@@ -112,6 +113,7 @@ public partial class MainWindow : Window
         _timer.Tick += OnTick;
         IsVisibleChanged += (_, _) =>
         {
+            SyncSceneTimer();
             if (IsVisible) QueueMarqueeUpdate();
             else
             {
@@ -129,6 +131,7 @@ public partial class MainWindow : Window
     {
         _closed = true;
         _updateTimer.Stop();
+        _sceneryTimer.Stop();
         _updateRequest?.Cancel();
         SaveSettings();
         _timer.Stop();
@@ -223,6 +226,8 @@ public partial class MainWindow : Window
         VolumeLabel.Text = Text("Vol", "Vol");
         Boost.ToolTip = Text("Built-in player: allow up to 200%", "Pemutar bawaan: hingga 200%");
         System.Windows.Automation.AutomationProperties.SetName(Progress, Text("Playback position", "Posisi pemutaran"));
+        System.Windows.Automation.AutomationProperties.SetHelpText(ElapsedText, Text("Elapsed time", "Waktu berjalan"));
+        System.Windows.Automation.AutomationProperties.SetHelpText(DurationText, Text("Total duration", "Durasi total"));
         System.Windows.Automation.AutomationProperties.SetName(VolumeSlider, Text("Player volume", "Volume pemutar"));
         TabResults.Content = Text("Results", "Hasil");
         TabPlayed.Content = Text("History", "Riwayat");
@@ -350,6 +355,21 @@ public partial class MainWindow : Window
     private int _seekRevision;
     private string? _seekTitle;
 
+    private long _shownElapsed = -1;
+    private long _shownDuration = -1;
+
+    private static void ShowTime(TextBlock label, ref long shown, long seconds)
+    {
+        if (shown == seconds) return;
+        shown = seconds;
+        label.Text = seconds switch
+        {
+            < 0 => "--:--",
+            < 3600 => $"{seconds / 60}:{seconds % 60:00}",
+            _ => $"{seconds / 3600}:{seconds / 60 % 60:00}:{seconds % 60:00}"
+        };
+    }
+
     private void UpdateProgress(double posSec)
     {
         var enabled = _durationSec > 0 && (_ownedPlaybackActive ? _direct != null || _local?.CanSeek == true : _media.CanSeek);
@@ -361,7 +381,11 @@ public partial class MainWindow : Window
             Progress.SmallChange = 5 / _durationSec;
             Progress.LargeChange = 15 / _durationSec;
         }
-        var fraction = _durationSec > 0 ? Math.Clamp(posSec / _durationSec, 0, 1) : 0;
+        var bounded = _durationSec > 0;
+        var position = bounded ? Math.Clamp(posSec, 0, _durationSec) : posSec;
+        ShowTime(ElapsedText, ref _shownElapsed, bounded || position > 0 ? (long)position : -1);
+        ShowTime(DurationText, ref _shownDuration, bounded ? (long)_durationSec : -1);
+        var fraction = bounded ? position / _durationSec : 0;
         if (Progress.Value == fraction) return;
         _syncingProgress = true;
         try { Progress.Value = fraction; }
@@ -382,12 +406,8 @@ public partial class MainWindow : Window
         if (Progress.IsMouseCaptured) PreviewPosition(e);
     }
 
-    private void PreviewPosition(MouseEventArgs e)
-    {
+    private void PreviewPosition(MouseEventArgs e) =>
         Progress.Value = Math.Clamp(e.GetPosition(Progress).X / Progress.ActualWidth, 0, 1);
-        static string Clock(double seconds) => $"{(int)(seconds / 60)}:{(int)seconds % 60:00}";
-        SetMarqueeText(ArtistText, ArtistTransform, ArtistCopy, $"{Clock(Progress.Value * _durationSec)} / {Clock(_durationSec)}");
-    }
 
     private void EndSeek(object sender, MouseButtonEventArgs e)
     {
@@ -398,11 +418,11 @@ public partial class MainWindow : Window
         if (_ownedPlaybackActive || _seekRevision == _media.Revision) CommitSeek();
     }
 
-    private void CancelSeek(object sender, MouseEventArgs e) => RefreshArtist();
-
     private void SeekChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (!_syncingProgress && Progress is { IsEnabled: true, IsMouseCaptured: false }) CommitSeek();
+        if (_syncingProgress || !Progress.IsEnabled) return;
+        ShowTime(ElapsedText, ref _shownElapsed, (long)(e.NewValue * _durationSec));
+        if (!Progress.IsMouseCaptured) CommitSeek();
     }
 
     private void CommitSeek()
@@ -417,7 +437,7 @@ public partial class MainWindow : Window
     private void SetArtistText(string? text)
     {
         _artist = text;
-        if (!Progress.IsMouseCaptured) RefreshArtist();
+        RefreshArtist();
     }
 
     private void SetLoadStage(LoadStage stage)

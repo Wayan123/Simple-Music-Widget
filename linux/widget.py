@@ -13,7 +13,7 @@ import gi
 gi.require_version('Gtk', '3.0')
 gi.require_version('Gdk', '3.0')
 gi.require_version('PangoCairo', '1.0')
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango, PangoCairo
 from players import Mpris, Search, Session, Track
 
 HERE = Path(__file__).resolve().parent
@@ -26,6 +26,7 @@ else:
     VERSION = ElementTree.parse(HERE.parent / 'MusicWidget.csproj').findtext('.//Version')
 VIDEO = re.compile(r'[A-Za-z0-9_-]{11}')
 THEMES = ('graphite', 'light', 'ocean')
+SCENES = ('mountains', 'sunset', 'aurora')
 PRESETS = ((0, 0, 0), (4, 0, 0), (-2, 3, 1))
 
 
@@ -40,6 +41,7 @@ class Store:
             data = {}
         self.lang = 'id' if data.get('lang') == 'id' else 'en'
         self.theme = data.get('theme') if data.get('theme') in THEMES else THEMES[0]
+        self.scene = data.get('scene') if data.get('scene') in (*SCENES, 'auto') else 'plain'
         self.glass = data.get('glass') is True
         self.pin = data.get('pin') is not False
         self.scroll = data.get('scroll') is not False
@@ -58,6 +60,7 @@ class Store:
     def save(self):
         state = {'lang': self.lang, 'queries': self.queries,
                  'theme': self.theme, 'glass': self.glass, 'pin': self.pin, 'scroll': self.scroll, 'eq': self.eq,
+                 'scene': self.scene,
                  'played': [{'title': t.title, 'video': t.video} for t in self.history]}
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile('w', dir=self.path.parent, delete=False) as f:
@@ -135,6 +138,10 @@ class Widget(Gtk.ApplicationWindow):
         self.set_border_width(12)
         self.set_position(Gtk.WindowPosition.CENTER)
         self.store = Store()
+        self.scene_image = self.scene_timer = self.scene_name = None
+        self.connect('draw', self.draw_scene)
+        self.connect('map', self.sync_scene_timer)
+        self.connect('unmap', self.sync_scene_timer)
         self.session = self.search_job = None
         self.results = []
         self.queue = []
@@ -278,6 +285,18 @@ class Widget(Gtk.ApplicationWindow):
         self.themes = [self.button(choices, None, en, idn, lambda name=name: self.change_theme(name))
                        for name, en, idn in [('graphite', 'Graphite', 'Grafit'), ('light', 'Light', 'Terang'),
                                              ('ocean', 'Ocean', 'Laut')]]
+        scene_header = box()
+        self.settings.add(scene_header)
+        self.scene_title = Gtk.Label(xalign=0)
+        scene_header.pack_start(self.scene_title, True, True, 4)
+        self.scenes = {'auto': self.button(scene_header, None, 'Auto · 5 min', 'Otomatis · 5 menit',
+                                           lambda: self.change_scene('auto'))}
+        pictures = box(gap=3)
+        pictures.set_homogeneous(True)
+        self.settings.add(pictures)
+        for name, en, idn in [('plain', 'Plain', 'Polos'), ('mountains', 'Peaks', 'Gunung'),
+                              ('sunset', 'Sunset', 'Senja'), ('aurora', 'Aurora', 'Aurora')]:
+            self.scenes[name] = self.button(pictures, None, en, idn, lambda name=name: self.change_scene(name))
         switches = box(gap=8)
         self.settings.add(switches)
         self.glass, self.pin, self.scrolling = (Gtk.CheckButton() for _ in range(3))
@@ -312,6 +331,7 @@ class Widget(Gtk.ApplicationWindow):
         self.sync_settings()
 
     def sync_settings(self):
+        self.change_scene(self.store.scene)
         self.glass.set_active(self.store.glass)
         self.pin.set_active(self.store.pin)
         self.scrolling.set_active(self.store.scroll)
@@ -326,6 +346,54 @@ class Widget(Gtk.ApplicationWindow):
         else:
             self.store.scroll = switch.get_active()
         self.apply_appearance()
+
+    def change_scene(self, name):
+        self.store.scene = name
+        for key, button in self.scenes.items():
+            self.highlight(button, 'active', name == key)
+        self.show_scene(SCENES[0] if name == 'auto' else name)
+        self.sync_scene_timer()
+
+    def sync_scene_timer(self, *_):
+        if self.get_mapped() and self.store.scene == 'auto':
+            if self.scene_timer is None:
+                self.scene_timer = GLib.timeout_add_seconds(300, self.rotate_scene)
+        elif self.scene_timer is not None:
+            GLib.source_remove(self.scene_timer)
+            self.scene_timer = None
+
+    def rotate_scene(self):
+        self.show_scene(SCENES[(SCENES.index(self.scene_name) + 1) % len(SCENES)])
+        return True
+
+    def show_scene(self, name):
+        if name == self.scene_name:
+            return
+        self.scene_name = name
+        self.scene_image = None
+        if name != 'plain':
+            pixels = GdkPixbuf.Pixbuf.new_from_file(str(HERE / 'backgrounds' / (name + '.jpg')))
+            self.scene_image = Gdk.cairo_surface_create_from_pixbuf(pixels, 1, None)
+        self.set_app_paintable(self.scene_image is not None)
+        self.highlight(self, 'scenery', self.scene_image is not None)
+        self.queue_draw()
+
+    def draw_scene(self, _, cr):
+        if self.scene_image is None:
+            return False
+        width, height = self.get_allocated_width(), self.get_allocated_height()
+        image = self.scene_image
+        scale = max(width / image.get_width(), height / image.get_height())
+        light = self.store.theme == 'light'
+        glass = self.store.glass and self.rgba is not None and self.is_composited()
+        Gtk.render_background(self.get_style_context(), cr, 0, 0, width, height)
+        cr.save()
+        cr.translate((width - image.get_width() * scale) / 2, (height - image.get_height() * scale) / 2)
+        cr.scale(scale, scale)
+        cr.set_source_surface(image, 0, 0)
+        cr.paint_with_alpha((.10 if glass else .21) if light else (.30 if glass else .48))
+        cr.restore()
+        return False
 
     def change_theme(self, name):
         self.store.theme = name
@@ -364,6 +432,7 @@ class Widget(Gtk.ApplicationWindow):
 
     def reset_settings(self):
         self.store.theme = THEMES[0]
+        self.store.scene = 'plain'
         self.store.glass = False
         self.store.pin = self.store.scroll = True
         self.store.eq = list(PRESETS[0])
@@ -387,6 +456,7 @@ class Widget(Gtk.ApplicationWindow):
                 button.set_label(label)
         self.language.set_label(self.tr('ID', 'EN'))
         self.appearance.set_text(self.tr('Appearance', 'Tampilan'))
+        self.scene_title.set_text(self.tr('Background', 'Latar'))
         self.glass.set_label('Glass')
         self.boost.set_tooltip_text(self.tr('Built-in player: allow up to 200%', 'Pemutar bawaan: hingga 200%'))
         self.progress.get_accessible().set_name(self.tr('Playback position', 'Posisi pemutaran'))
