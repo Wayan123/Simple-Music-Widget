@@ -29,10 +29,9 @@ internal static partial class WindowRegression
         Assert(WidgetSettings.Load(file).Updates == UpdateMode.Automatic, "Automatic mode did not persist");
     }
 
-    // Only the public network is substituted. The ZIP, signature, WPF process and file moves are real.
-    private sealed class UpdateFeed(string directory) : HttpMessageHandler
+    private sealed class UpdateFeed(string directory, string candidate) : HttpMessageHandler
     {
-        internal string Tag = "v" + UpdateService.Current;
+        internal string Tag = "v" + candidate;
         internal bool Html;
         internal bool Corrupt;
         internal int Downloads;
@@ -65,32 +64,61 @@ internal static partial class WindowRegression
     private static void UpdateEndToEnd(MainWindow w, string source)
     {
         var root = _history.DirectoryPath;
-        var target = Directory.CreateDirectory(Path.Combine(root, "MusicWidget")).FullName;
+        var args = Environment.GetCommandLineArgs();
+        var candidate = args[Array.IndexOf(args, "--candidate") + 1];
+        var old = UpdateService.Current;
+        Assert(old == new Version(1, 7, 0) && Version.Parse(candidate) > old, "Wrong update client or candidate");
+        var target = Path.Combine(root, "MusicWidget");
+        ZipFile.ExtractToDirectory(args[Array.IndexOf(args, "--baseline") + 1], target);
+        string InstalledVersion() => System.Reflection.AssemblyName.GetAssemblyName(Path.Combine(target, "MusicWidget.dll")).Version!.ToString(3);
+        void Probe(string folder)
+        {
+            using var app = Process.Start(new ProcessStartInfo(Path.Combine(folder, "MusicWidget.exe"))
+                { UseShellExecute = false, WorkingDirectory = folder, ArgumentList = { "--verify-startup" } })!;
+            Assert(app.WaitForExit(25000) && app.ExitCode == 0, "WPF startup failed: " + folder);
+        }
+        Assert(InstalledVersion() == old.ToString(3) && Control<TextBlock>(w, "VersionLabel").Text == "v" + old,
+            "Installed release and running update client differ");
+        Probe(target);
+        Console.WriteLine($"PASS previous Windows package launches; running updater {old} -> {candidate}");
         var cache = Path.Combine(root, "update");
         var marker = Path.Combine(target, "previous.txt");
         var uninstaller = Path.Combine(target, "Uninstall-MusicWidget.ps1");
         File.WriteAllText(marker, "previous version");
         File.WriteAllText(uninstaller, "# preserve me");
-        File.WriteAllText(Path.Combine(root, "history.json"), "saved");
-        var feed = new UpdateFeed(source);
+        _history.AddSearch("night train");
+        _history.AddPlayed(new YtResult("Night train", "fixture-track"));
+        var feed = new UpdateFeed(source, candidate);
         using var client = new HttpClient(feed);
         var key = File.ReadAllText(Path.Combine(source, "key.pub")).Trim();
-        var old = new Version(1, 6, 0);
-        var previous = Path.Combine(source, "previous.dll");
-        if (File.Exists(previous)) File.Copy(previous, Path.Combine(target, "MusicWidget.dll"));
+        var failureCache = Directory.CreateDirectory(Path.Combine(root, "failure")).FullName;
+        var recovery = new UpdateInstaller(target, failureCache, old, key);
+        foreach (var test in new[] { "unsafe", "broken" })
+        {
+            var fixture = Path.Combine(source, test);
+            File.Copy(Path.Combine(fixture, "release.zip"), Path.Combine(failureCache, "package.zip"), true);
+            File.Copy(Path.Combine(fixture, UpdateService.ManifestName), Path.Combine(failureCache, UpdateService.ManifestName), true);
+            Assert(!recovery.Apply() && File.Exists(marker) && File.Exists(uninstaller) && InstalledVersion() == old.ToString(3),
+                "Failed update lost the previous installation");
+            Assert(!File.Exists(Path.Combine(failureCache, "escaped.txt")), "ZIP extracted outside staging");
+            Assert(File.Exists(Path.Combine(failureCache, "rollback")) == (test == "broken"), "Unexpected rollback state");
+        }
+        Probe(target);
+        Console.WriteLine($"PASS unsafe archive rejected; {old} still starts after failed candidate and rollback");
         var service = new UpdateService(client, old, cache, key);
         Set(w, "_updates", service);
         bool? requested = null;
         Task Schedule(bool restart) { requested = restart; return Task.CompletedTask; }
         Set(w, "_scheduleUpdate", (Func<bool, Task>)Schedule);
         Click(w, "SettingsBtn");
-        Click(w, "ManualUpdateBtn");
-        Click(w, "CheckUpdateBtn");
+        Click(w, "OceanBtn");
+        Assert(Field<WidgetSettings>(w, "_settings").InstallOnExit, "Default mode is not automatic");
+        // Use the startup check without starting the production tray or touching its cache.
+        Call(w, "CheckUpdatesAsync", false, false);
         bool State(string text) => Control<TextBlock>(w, "UpdateStatus").Text.Contains(text, StringComparison.OrdinalIgnoreCase);
-        WaitFor(() => State("available"), "No manual offer");
-        Assert(feed.Downloads == 0, "Manual mode downloaded without approval");
-        Click(w, "UpdateActionBtn");
-        WaitFor(() => State("ready"), "Manual download failed", 25);
+        WaitFor(() => State("ready"), "Automatic download failed", 25);
+        Assert(State(candidate) && feed.Downloads == 1, "Automatic mode did not fetch the candidate exactly once");
+        Capture(w, "update-ready");
         Set(w, "_ownedPlaybackActive", true);
         Click(w, "UpdateActionBtn");
         Assert(State("playback") && File.Exists(marker), "Install now interrupted playback");
@@ -99,7 +127,6 @@ internal static partial class WindowRegression
         Assert(!Field<WidgetSettings>(w, "_settings").InstallOnExit, "Confirmation mode installs silently");
         Click(w, "AutoUpdateBtn");
         Assert(Field<WidgetSettings>(w, "_settings").InstallOnExit, "Auto installation not armed");
-        Capture(w, "update-ready");
         Click(w, "HideBtn");
         Assert(requested is null, "Hide installed a pending update");
         w.SummonFromTray();
@@ -111,7 +138,6 @@ internal static partial class WindowRegression
         File.AppendAllText(zip, "changed");
         Assert(!current.Apply() && File.Exists(marker), "Tampered cache was installed");
         File.WriteAllBytes(zip, original);
-        if (File.Exists(previous))
         {
             using var parent = Process.Start(new ProcessStartInfo(Environment.ProcessPath!)
             {
@@ -126,19 +152,17 @@ internal static partial class WindowRegression
             Assert(worker.WaitForExit(45000) && worker.ExitCode == 0, "Upgrade worker failed");
             Console.WriteLine("PASS separate updater waited for exit and upgraded the previous release");
         }
-        else Assert(current.Apply(), "Signed update did not start");
-        Assert(!File.Exists(marker), "Old application files were not replaced");
-        Assert(File.ReadAllText(uninstaller) == "# preserve me" && File.ReadAllText(Path.Combine(root, "history.json")) == "saved",
-            "Update lost uninstaller or history");
-        var version = System.Reflection.AssemblyName.GetAssemblyName(Path.Combine(target, "MusicWidget.dll")).Version!;
-        Assert(version.ToString(3) == UpdateService.Current.ToString(3), "Wrong installed version");
+        Assert(!File.Exists(marker) && InstalledVersion() == candidate, "Wrong installed version");
+        Assert(!File.Exists(zip) && !Directory.Exists(Path.Combine(cache, "previous")), "Successful update left stale files");
+        var saved = new HistoryStore(root);
+        Assert(File.ReadAllText(uninstaller) == "# preserve me" && saved.Searches.Single() == "night train"
+            && saved.Played.Single().Id == "fixture-track", "Update lost uninstaller or history");
+        var settings = WidgetSettings.Load(Path.Combine(root, "settings.json"));
+        Assert(settings.Theme == "ocean" && settings.InstallOnExit, "Update lost settings");
         var runner = Path.Combine(cache, "runner");
         UpdateInstaller.CopyRuntime(target, runner);
-        using (var smoke = Process.Start(new ProcessStartInfo(Path.Combine(runner, "MusicWidget.exe"))
-            { UseShellExecute = false, WorkingDirectory = runner, ArgumentList = { "--verify-startup" } })!)
-            Assert(smoke.WaitForExit(20000) && smoke.ExitCode == 0, "Copied update runtime did not start");
-        Console.WriteLine("PASS self-contained worker runtime starts outside the installation folder");
-        Console.WriteLine("PASS verified ZIP, WPF startup, history and uninstaller preservation");
+        Probe(runner);
+        Console.WriteLine($"PASS installed {InstalledVersion()}, WPF startup, copied runtime, settings, history and uninstaller");
 
         async Task ExerciseAsync()
         {
@@ -148,12 +172,12 @@ internal static partial class WindowRegression
                 Assert(live is null || Version.Parse(live.Version) > UpdateService.Current, "Public feed offered a downgrade");
                 Console.WriteLine("PASS public GitHub release check");
             }
-            foreach (var tag in new[] { "linux-v1.9.0", "v1.6.0", "v1.5.0", "v1.8.0-beta" })
+            foreach (var tag in new[] { "linux-v1.9.0", "v" + old, "v1.6.0", "v1.8.0-beta" })
             {
                 feed.Tag = tag;
                 Assert(await service.CheckAsync(default) is null, "Offered an older or non-Windows release");
             }
-            feed.Tag = "v" + UpdateService.Current;
+            feed.Tag = "v" + candidate;
             async Task Reject(Func<Task> operation, string reason)
             {
                 try { await operation(); }
@@ -164,7 +188,7 @@ internal static partial class WindowRegression
             await Reject(() => badKey.CheckAsync(default), "Trusted a different signing key");
             feed.Tag = "v99.99.99";
             await Reject(() => service.CheckAsync(default), "Tag and manifest mismatch accepted");
-            feed.Tag = "v" + UpdateService.Current;
+            feed.Tag = "v" + candidate;
             var offer = (await service.CheckAsync(default))!;
             Task Download() => service.DownloadAsync(offer, _ => { }, default);
             feed.Html = true;
@@ -178,20 +202,8 @@ internal static partial class WindowRegression
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
             Assert(!File.Exists(zip) && !File.Exists(zip + ".part"), "Invalid download survived cancellation");
             Console.WriteLine("PASS channel, version, signer, tag, HTML, hash and cancellation checks");
-            foreach (var test in new[] { "unsafe", "broken" })
-            {
-                var fixture = Path.Combine(source, test);
-                File.Copy(Path.Combine(fixture, "release.zip"), zip, true);
-                File.Copy(Path.Combine(fixture, "MusicWidget-win-x64.update.json"), Path.Combine(cache, UpdateService.ManifestName), true);
-                File.WriteAllText(marker, "rollback");
-                Assert(!current.Apply() && File.ReadAllText(marker) == "rollback" && File.Exists(uninstaller), "Failed update lost the old app");
-                Assert(!File.Exists(Path.Combine(cache, "escaped.txt")), "ZIP extracted outside staging");
-                if (test == "unsafe") Assert(!File.Exists(Path.Combine(cache, "rollback")), "Unsafe archive reached the installer");
-            }
-            Assert(File.Exists(Path.Combine(cache, "rollback")), "Failed launch was not rolled back");
-            Console.WriteLine("PASS traversal rejection and rollback after failed startup");
         }
-        foreach (var mode in new[] { UpdateMode.Confirm, UpdateMode.Automatic })
+        foreach (var mode in new[] { UpdateMode.Manual, UpdateMode.Confirm, UpdateMode.Automatic })
         {
             var window = new MainWindow(_history, probe: true);
             window.Show();
@@ -202,10 +214,22 @@ internal static partial class WindowRegression
                 requested = null;
                 Set(window, "_scheduleUpdate", (Func<bool, Task>)Schedule);
                 Click(window, "SettingsBtn");
-                Click(window, mode == UpdateMode.Confirm ? "ConfirmUpdateBtn" : "AutoUpdateBtn");
+                Click(window, mode switch
+                {
+                    UpdateMode.Manual => "ManualUpdateBtn",
+                    UpdateMode.Confirm => "ConfirmUpdateBtn",
+                    _ => "AutoUpdateBtn"
+                });
                 Click(window, "CheckUpdateBtn");
-                WaitFor(() => Control<TextBlock>(window, "UpdateStatus").Text.Contains("ready"), "No background download", 20);
-                if (mode == UpdateMode.Confirm)
+                var status = Control<TextBlock>(window, "UpdateStatus");
+                if (mode == UpdateMode.Manual)
+                {
+                    WaitFor(() => status.Text.Contains("available"), "No manual offer");
+                    Assert(feed.Downloads == 1, "Manual mode downloaded without approval");
+                    Click(window, "UpdateActionBtn");
+                }
+                WaitFor(() => status.Text.Contains("ready"), "No background download", 20);
+                if (mode != UpdateMode.Automatic)
                 {
                     Call(window, "ExitWidget", false);
                     Assert(requested is null, "Ask first silently installed on exit");

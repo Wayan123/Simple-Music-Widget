@@ -126,6 +126,8 @@
         <Border.Effect>
             <DropShadowEffect BlurRadius="18" ShadowDepth="0" Opacity="0.5" Color="Black"/>
         </Border.Effect>
+        <Grid>
+        <Border x:Name="Scenery" Margin="-11" CornerRadius="11" IsHitTestVisible="False"/>
         <StackPanel>
                 <!-- Source + actions -->
                 <Grid Grid.Row="0" Margin="0,0,0,2">
@@ -230,12 +232,13 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
                     <Slider x:Name="Progress" Height="18" Minimum="0" Maximum="1" IsEnabled="False"
                             Cursor="Hand" AutomationProperties.AutomationId="Progress"
                             PreviewMouseLeftButtonDown="BeginSeek" PreviewMouseMove="MoveSeek"
-                            PreviewMouseLeftButtonUp="EndSeek" LostMouseCapture="CancelSeek"
+                            PreviewMouseLeftButtonUp="EndSeek"
                             ValueChanged="SeekChanged">
                         <Slider.Template>
                             <ControlTemplate TargetType="Slider">
@@ -267,7 +270,14 @@
                         </Slider.Template>
                     </Slider>
 
-                    <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center">
+                    <Grid Grid.Row="1" Margin="0,-3,0,0" IsHitTestVisible="False"
+                          TextElement.FontSize="11" TextElement.Foreground="{DynamicResource Muted}"
+                          Typography.NumeralAlignment="Tabular">
+                        <TextBlock x:Name="ElapsedText" HorizontalAlignment="Left" Text="--:--"/>
+                        <TextBlock x:Name="DurationText" HorizontalAlignment="Right" Text="--:--"/>
+                    </Grid>
+
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center">
                         <Button x:Name="PrevBtn" Style="{StaticResource CtrlBtn}" Content="&#xE100;" Click="OnPrev"/>
                         <Button x:Name="PlayBtn" Style="{StaticResource CtrlBtn}" Content="&#xE768;" Click="OnPlayPause" FontSize="16"/>
                         <Button x:Name="NextBtn" Style="{StaticResource CtrlBtn}" Content="&#xE101;" Click="OnNext"/>
@@ -279,7 +289,7 @@
                                 ToolTip="Show/hide volume" Click="OnToggleVolume"/>
                     </StackPanel>
 
-                    <StackPanel x:Name="VolumePanel" Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center"
+                    <StackPanel x:Name="VolumePanel" Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Center"
                                 Margin="0,2,0,0" Visibility="Collapsed">
                         <TextBlock x:Name="VolumeLabel" Text="Vol" Foreground="{DynamicResource Muted}" FontSize="11"
                                    Margin="0,0,6,0" VerticalAlignment="Center"/>
@@ -313,6 +323,16 @@
                 <Button x:Name="GraphiteBtn" Style="{StaticResource Option}" Click="ChangeSettings"/>
                 <Button x:Name="LightBtn" Style="{StaticResource Option}" Click="ChangeSettings"/>
                 <Button x:Name="OceanBtn" Style="{StaticResource Option}" Click="ChangeSettings"/>
+            </UniformGrid>
+            <DockPanel Margin="1,6,1,1">
+                <Button x:Name="AutoSceneBtn" DockPanel.Dock="Right" Style="{StaticResource Option}" Click="ChangeSettings"/>
+                <TextBlock x:Name="SceneTitle" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            </DockPanel>
+            <UniformGrid Rows="1">
+                <Button x:Name="PlainBtn" Style="{StaticResource Option}" Click="ChangeSettings"/>
+                <Button x:Name="MountainsBtn" Style="{StaticResource Option}" Click="ChangeSettings"/>
+                <Button x:Name="SunsetBtn" Style="{StaticResource Option}" Click="ChangeSettings"/>
+                <Button x:Name="AuroraBtn" Style="{StaticResource Option}" Content="Aurora" Click="ChangeSettings"/>
             </UniformGrid>
             <DockPanel Margin="2,10">
                 <CheckBox x:Name="GlassCheck" Content="Glass" Margin="0,0,14,0"/>
@@ -430,6 +450,7 @@
             </ListBox>
         </StackPanel>
         </StackPanel>
+        </Grid>
     </Border>
         <Thumb x:Name="LeftResizeGrip" Style="{StaticResource HorizontalResizeGrip}"
                Width="8" HorizontalAlignment="Left" AutomationProperties.Name="Resize left edge"

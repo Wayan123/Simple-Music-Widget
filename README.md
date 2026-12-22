@@ -7,9 +7,9 @@
 **A compact now-playing widget for Windows and Linux.**
 Control apps and browsers through Windows SMTC or Linux MPRIS, or open local files directly in VLC or mpv.
 
-**[Download Music Widget v1.7.0 for Windows x64][win-170]** · 75.43 MB · Previous versions: [v1.6.0][win-160] · [v1.5.0][win-150]
+**[Download Music Widget v1.7.1 for Windows x64][win-171]** · 75.52 MB · [Portable ZIP][zip-171] · Previous versions: [v1.7.0][win-170] · [v1.6.0][win-160] · [v1.5.0][win-150]
 
-**[Download v1.7.0 for Ubuntu / Debian (.deb)](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.7.0/music-widget_1.7.0_all.deb)** · [Portable Linux archive](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.7.0/music-widget-1.7.0-linux.tar.gz) · [Linux setup](#linux)
+**[Download v1.7.1 for Ubuntu / Debian (.deb)](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.7.1/music-widget_1.7.1_all.deb)** · [Portable Linux archive](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.7.1/music-widget-1.7.1-linux.tar.gz) · [Linux setup](#linux)
 
 <img src="docs/music-widget-youtube-demo.gif" width="800" alt="Music Widget 1.6.0 on Windows: search YouTube, play a result, adjust volume, view history and choose VLC or mpv"/>
 
@@ -29,7 +29,8 @@ Music Widget follows compatible media players using **SMTC** on Windows and **MP
 - 🌐 **Bilingual UI** — English by default with a compact `ID/EN` toggle saved between sessions.
 - 📰 **Auto-scrolling track text** — long titles and artist names scroll smoothly from right to left so the full text remains readable.
 - 🎛️ **Universal control** — prev / play-pause / next + live progress bar for any source.
-- **Seek** by clicking the timeline or dragging to preview a time and releasing. With the timeline focused, Left and Right move five seconds. Paused tracks stay paused. Streams without a known duration and players that do not expose seeking remain read-only.
+- **Playback time** appears below the Windows timeline: elapsed time on the left and total duration on the right. `--:--` means the source has not provided that time.
+- **Seek** by clicking the timeline or dragging to preview a time and releasing. The elapsed time follows the preview without hiding the artist. With the timeline focused, Left and Right move five seconds. Paused tracks stay paused. Streams without a known duration and players that do not expose seeking remain read-only.
 - **Volume and Boost** control only the built-in player, never system volume. Boost is off at startup. Enable it to raise the slider limit from 100% to 200%. A peak limiter reduces clipping; start low, especially with headphones.
 - 📁 **Broad local media support** — play common audio/video containers (`mp3`, `mp4`, `mkv`, `webm`, `flac`, `ogg`, and more) by extracting audio when needed.
 - 🔎 **YouTube search & play (audio only)** — no browser needed, with clean music-template previews and a hideable results/history list.
@@ -55,9 +56,9 @@ Music Widget follows compatible media players using **SMTC** on Windows and **MP
 
 ---
 
-## Windows updates in v1.7.0
+## Windows updates
 
-If you use v1.6.0 or earlier, [install v1.7.0][win-170] once to enable automatic updates. If the widget already shows v1.7.0, you do not need to reinstall it.
+If you use v1.6.0 or earlier, [install v1.7.1][win-171] once to enable automatic updates. Installed copies of v1.7.0 and later can update when a signed release appears on GitHub. To upgrade immediately, run the latest installer.
 
 Open **Settings → Updates**. The widget checks GitHub at startup, every 12 hours while running and when you choose **Check for updates**.
 
@@ -70,6 +71,8 @@ The widget checks a signed manifest and the ZIP size and SHA-256 before applying
 ## Appearance and sound
 
 The header shows the running build version. Open the gear button to choose Graphite, Light or Ocean, keep the window above others, or turn scrolling text off. Glass makes the background translucent without fading the controls. It needs a compositing desktop on Linux. Close settings with the gear or Esc to save. Reset restores appearance and sound defaults without clearing history.
+
+Under **Background**, choose **Peaks**, **Sunset** or **Aurora**. **Auto · 5 min** cycles through these offline illustrations every five minutes while the widget is visible. Choose **Plain** to turn pictures off. Color themes and Glass work independently of the picture.
 
 The built-in player has Bass, Mid and Treble controls (±6 dB) and Flat, Bass + and Vocals presets. Changes apply when you open the next track or press Replay. They do not interrupt the current track or affect external applications. Windows needs FFmpeg for non-flat EQ, including local MP3 and WAV files. Flat preserves normal playback.
 
@@ -120,12 +123,16 @@ winget install Microsoft.DotNet.SDK.8
 
 Windows installers download from Google Drive. GitHub hosts the [release notes](https://github.com/Wayan123/Simple-Music-Widget/releases) and Linux packages, not the Windows installers.
 
-| Windows x64 installer | Size | SHA-256 |
+| Windows x64 package | Size | SHA-256 |
 |---|---:|---|
+| [MusicWidgetSetup-1.7.1-win-x64.exe][win-171] | 75.52 MB | `022c9e393aa10e9d00bd7a3328e108098a11fadf4ed0de142305616d6acdbb9b` |
+| [MusicWidget-portable-1.7.1-win-x64.zip][zip-171] | 76.80 MB | `78131a04731bd47a602c0edc53fa5677df3fb1233f813980a24b1d913b25c562` |
 | [MusicWidgetSetup-1.7.0-win-x64.exe][win-170] | 75.43 MB | `d98bed2c82705a777df2e38d1e0d4c52198637aaffcc560a0f912ae43c16e6e3` |
 | [MusicWidgetSetup-1.6.0-win-x64.exe][win-160] | 75.25 MB | `25f68119ef82fa526f941f5c2814c25b8fde79db3686cf0406cc326b7123a508` |
 | [MusicWidgetSetup-1.5.0-win-x64.exe][win-150] | 75.22 MB | `e9c90a7a1cb86ce5064cce5c8d6747c9468c2703ea3de0c96812a625a99af84e` |
 
+[win-171]: https://drive.usercontent.google.com/download?id=1ntH-DmKJJsQ9S4tx74kZtKdyZMA4rtT-&export=download&confirm=t
+[zip-171]: https://drive.usercontent.google.com/download?id=1WOBtXOlAsTIDPwzxlcNla7CuzeCtuyfl&export=download&confirm=t
 [win-170]: https://drive.usercontent.google.com/download?id=1EwfD0vxorxrO3D8Qj6SZsXxseFR43xwB&export=download&confirm=t
 [win-160]: https://drive.usercontent.google.com/download?id=1Hptn5z1n-S0xT2pXDF8OyhOmnIziI0jU&export=download&confirm=t
 [win-150]: https://drive.usercontent.google.com/download?id=107pF8593Yw2TPKaNXQNiBItn4YN_1B58&export=download&confirm=t
@@ -135,7 +142,7 @@ Release installers are self-contained for Windows x64, so users do not need to i
 Google Drive may ask for confirmation. Before running the installer, check its hash in PowerShell. For an older version, use the matching filename from the table:
 
 ```powershell
-Get-FileHash "$HOME\Downloads\MusicWidgetSetup-1.7.0-win-x64.exe" -Algorithm SHA256
+Get-FileHash "$HOME\Downloads\MusicWidgetSetup-1.7.1-win-x64.exe" -Algorithm SHA256
 ```
 
 Compare the result with the matching row above. If the hash differs, do not run the file. Otherwise, run the installer and open **Music Widget** from the Start Menu.
@@ -186,6 +193,11 @@ This requires `ffmpeg`. It plays synthetic silent audio, checks track identity a
 Run `powershell -NoProfile -File scripts/regression-window-controls.ps1 -Suite YouTube` for a real search and muted playback of [Scott Buckley's Hiraeth](https://www.youtube.com/watch?v=XPZL2yFOeA8), pause/resume, replay and a switch to local audio. It reports the time from selection and replay to the first advancing playback position. This contacts YouTube using `yt-dlp` and FFmpeg.
 
 Use `-Suite Chrome` or `-Suite Edge` to compare the progress bar with a real audio element playing a temporary silent file in a disposable browser profile. `-Suite VLC` and `-Suite mpv` launch the selected player with silent WAV and tagged FLAC fixtures. They exercise direct controls, title, artist, progress, source changes and player exit without SMTC discovery. Run one suite at a time with other playback idle. None is part of the default offline checks.
+
+### Changes in v1.7.1
+
+- Windows shows elapsed time and total duration below the timeline. Dragging previews the target time without replacing the artist.
+- Windows and Linux add three optional backgrounds with automatic rotation. Existing profiles keep their plain background until you choose a picture.
 
 ### Changes in v1.7.0
 
@@ -275,22 +287,22 @@ The app does not upload history to any service. YouTube search/playback uses you
 4. Tag the verified `main` commit with the matching `vX.Y.Z` version. Run `python3 scripts/sign-windows-update.py DRIVE_ZIP_FILE_ID --key ~/.ssh/id_ed25519_github_signing.pub` with the release key loaded into your SSH agent. Attach **only** `dist/MusicWidget-win-x64.update.json` to the Windows release before publishing. Include the Drive EXE link, filename and SHA-256 in the notes. Never attach Windows binaries. The manifest is signed in the `music-widget-win-x64` namespace. If the signing key changes, existing clients will require a trusted manual upgrade.
 5. Keep the Windows release marked **Latest** for the Windows updater. Publish Linux packages under `linux-vX.Y.Z` without marking them latest. Attach the `.deb`, `.tar.gz`, SHA-256 manifest and its SSH signature to that release, not to the source tree.
 
-On WSL, after the self-contained build, run `sh scripts/test-windows-update.sh --live`. It uses a temporary signing key and isolated app folder, checks the public GitHub feed, and exercises the update with the local ZIP. The live check does not install anything on the desktop.
+On WSL, keep the [original 1.7.0 Windows ZIP](https://drive.usercontent.google.com/download?id=1cOc8ztBKzR7c8pr3B1UlsP2G09WPFADV&export=download&confirm=t) in `dist/` as `MusicWidget-portable-1.7.0-win-x64.zip`. After building the new self-contained packages, run `sh scripts/test-windows-update.sh --live`. The test checks the old ZIP's SHA-256, runs the 1.7.0 updater against a locally signed candidate in an isolated folder and tests rollback. `--live` also checks the public GitHub feed. Neither step modifies the desktop installation.
 
 ---
 
 ## Linux
 
-Music Widget 1.7.0 for Linux needs Python 3.10+, GTK 3, mpv and a desktop session with D-Bus. The packages use system libraries rather than bundling them.
+Music Widget 1.7.1 for Linux needs Python 3.10+, GTK 3, mpv and a desktop session with D-Bus. The packages use system libraries rather than bundling them.
 
-On Ubuntu 22.04+ or Debian 12+, download the [Debian package](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.7.0/music-widget_1.7.0_all.deb) and [SHA-256 manifest](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.7.0/music-widget-1.7.0-linux-SHA256SUMS.txt) into the same folder. From that folder, run:
+On Ubuntu 22.04+ or Debian 12+, download the [Debian package](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.7.1/music-widget_1.7.1_all.deb) and [SHA-256 manifest](https://github.com/Wayan123/Simple-Music-Widget/releases/download/linux-v1.7.1/music-widget-1.7.1-linux-SHA256SUMS.txt) into the same folder. From that folder, run:
 
 ```sh
-sha256sum --check --ignore-missing music-widget-1.7.0-linux-SHA256SUMS.txt &&
-    sudo apt install ./music-widget_1.7.0_all.deb
+sha256sum --check --ignore-missing music-widget-1.7.1-linux-SHA256SUMS.txt &&
+    sudo apt install ./music-widget_1.7.1_all.deb
 ```
 
-Open **Music Widget** from the application menu or run `music-widget`. APT may download additional dependencies. The [Linux release](https://github.com/Wayan123/Simple-Music-Widget/releases/tag/linux-v1.7.0) also includes a portable archive and instructions for verifying the signed manifest.
+Open **Music Widget** from the application menu or run `music-widget`. APT may download additional dependencies. The [Linux release](https://github.com/Wayan123/Simple-Music-Widget/releases/tag/linux-v1.7.1) also includes a portable archive and instructions for verifying the signed manifest.
 
 To run directly from the repository instead:
 
@@ -310,11 +322,11 @@ sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 mpv
 
 ```sh
 sh linux/build.sh
-sudo apt install ./dist/music-widget_1.7.0_all.deb
+sudo apt install ./dist/music-widget_1.7.1_all.deb
 music-widget
 ```
 
-Alternatively, extract `dist/music-widget-1.7.0-linux.tar.gz` and run `./music-widget-1.7.0/widget.py` with the same system dependencies. Keep generated packages in `dist/` until publishing them to GitHub Releases.
+Alternatively, extract `dist/music-widget-1.7.1-linux.tar.gz` and run `./music-widget-1.7.1/widget.py` with the same system dependencies. Keep generated packages in `dist/` until publishing them to GitHub Releases.
 
 ### Linux checks
 

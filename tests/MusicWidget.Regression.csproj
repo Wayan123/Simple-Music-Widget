@@ -6,7 +6,12 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(UpdateBaseline)' == ''">
     <ProjectReference Include="..\MusicWidget.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UpdateBaseline)' != ''">
+    <Reference Include="MusicWidget" HintPath="$(UpdateBaseline)\MusicWidget.dll" />
+    <Reference Include="NAudio.Core" HintPath="$(UpdateBaseline)\NAudio.Core.dll" />
+    <Reference Include="NAudio.Wasapi" HintPath="$(UpdateBaseline)\NAudio.Wasapi.dll" />
   </ItemGroup>
 </Project>

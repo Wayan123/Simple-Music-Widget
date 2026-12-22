@@ -33,7 +33,9 @@ def pause_for(seconds):
 def capture(win, filename=None):
     pause_for(.25)
     width, height = win.get_size()
-    pixels = Gdk.pixbuf_get_from_window(win.get_window(), 0, 0, width, height)
+    # Capture the displayed Xvfb region without marking GTK's painted surface dirty.
+    x, y = win.get_window().get_root_coords(0, 0)
+    pixels = Gdk.pixbuf_get_from_window(win.get_screen().get_root_window(), x, y, width, height)
     target = Path('docs/linux-widget.png') if '--capture' in sys.argv else Path('artifacts/linux-widget.png')
     if filename:
         target = Path('artifacts') / filename
@@ -112,6 +114,8 @@ def run(folder):
     app.register()
     install_style()
     win = Widget(app)
+    # Xvfb starts the pointer over the centered widget, obscuring captures with tooltips.
+    win.get_display().get_default_seat().get_pointer().warp(win.get_screen(), 0, 0)
     win.show_all()
     def fraction():
         return win.progress.get_value() / win.duration if win.duration else 0
@@ -131,8 +135,24 @@ def run(folder):
         win.volume.set_value(0)
         win.settings_button.clicked()
         assert win.settings.get_visible() and not win.panel.get_visible()
+        assert win.scene_image is None and win.scene_timer is None
+        for name in ('mountains', 'sunset', 'aurora'):
+            win.scenes[name].clicked()
+            assert win.scene_image and win.scene_name == name and win.scene_timer is None
+            win.settings_button.clicked()
+            capture(win, 'gtk-' + name + '.png')
+            win.settings_button.clicked()
         win.themes[1].clicked()
         capture(win, 'gtk-light.png')
+        win.scenes['auto'].clicked()
+        first = win.scene_name
+        assert win.scene_timer is not None
+        win.rotate_scene()
+        assert win.scene_name != first and win.store.scene == 'auto'
+        win.hide()
+        assert win.scene_timer is None
+        win.show()
+        assert win.scene_timer is not None
         win.themes[2].clicked()
         win.glass.set_active(True)
         win.pin.set_active(False)
@@ -142,12 +162,14 @@ def run(folder):
         capture(win, 'gtk-ocean.png')
         win.settings_button.clicked()
         saved = Store()
+        assert saved.scene == 'auto'
         assert saved.theme == 'ocean' and saved.glass and not saved.pin and not saved.scroll and saved.eq[0] > 0
         win.play(tracks, 0)
         wait(lambda: win.playing and fraction() > 0, 'EQ did not play')
         child = win.session.process
         win.settings_button.clicked()
         win.reset.clicked()
+        assert win.scene_image is None and win.scene_timer is None
         assert win.session.process is child and child.poll() is None
         win.language.clicked()
         win.settings_button.clicked()

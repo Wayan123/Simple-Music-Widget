@@ -71,6 +71,7 @@ internal static partial class WindowRegression
             Run("restore preserves custom width and position", RestoreCustomGeometry);
             Run("minimum width keeps all controls reachable", MinimumWidth);
             Run("settings at minimum width, language, restore and reset", SettingsRoundTrip);
+            Run("scenery selection, timed rotation, hiding and reset", SceneryRotation);
             Run("update policy, language and appearance reset", UpdatePreferences);
             Run("left and right grips resize without clipping controls", ResizeBothEdges);
             Run("left-edge resize preserves the opposite edge at maximum width", ResizeAtWorkAreaLimit);
@@ -93,6 +94,7 @@ internal static partial class WindowRegression
             Run("failed requests never enter played history", FailedTrack);
             Run("editing a pending query stops its child process", CancelSearch);
             Run("invalid entries do not break saved history", PersistedHistory);
+            Run("timeline labels follow track changes, hours and unknown duration", TimelineLabels);
             Run("playback progress clears after session loss", ResetProgress);
             Run("pause and resume with stale SMTC timestamps", StaleTimeline);
             Run("SMTC seek, rate and track boundaries", TimelineBoundaries);
@@ -227,8 +229,53 @@ internal static partial class WindowRegression
         Capture(w, "minimum-width");
     }
 
+    private static void SceneryRotation(MainWindow w)
+    {
+        Publish(w, playing: true);
+        var layer = Control<Border>(w, "Scenery");
+        string? Picture() => (layer.Background as ImageBrush)?.ImageSource.ToString();
+        var timer = Field<DispatcherTimer>(w, "_sceneryTimer");
+        Assert(Picture() is null && !timer.IsEnabled, "Existing profiles should start plain");
+        Click(w, "SettingsBtn");
+        var pictures = new HashSet<string?>();
+        foreach (var name in new[] { "Mountains", "Sunset", "Aurora" })
+        {
+            Click(w, name + "Btn");
+            Assert(Picture() != null && pictures.Add(Picture()) && !timer.IsEnabled, "Missing or repeated scene: " + name);
+            Click(w, "SettingsBtn");
+            AssertTimes(w, "0:10", "2:00");
+            Capture(w, "scene-" + name);
+            Click(w, "SettingsBtn");
+        }
+        Click(w, "AutoSceneBtn");
+        Click(w, "SettingsBtn");
+        var restored = new MainWindow(_history, probe: true);
+        try
+        {
+            restored.Show();
+            var clock = Field<DispatcherTimer>(restored, "_sceneryTimer");
+            Assert(clock.IsEnabled && clock.Interval == TimeSpan.FromMinutes(5), "Rotation policy was not restored");
+            var restoredLayer = Control<Border>(restored, "Scenery");
+            var initial = restoredLayer.Background;
+            clock.Interval = TimeSpan.FromMilliseconds(60);
+            WaitFor(() => restoredLayer.Background != initial, "Visible background did not rotate");
+            restored.Hide();
+            Assert(!clock.IsEnabled, "Hidden window kept rotating");
+            restored.Show();
+            Assert(clock.IsEnabled, "Restoring the window did not resume rotation");
+            Click(restored, "SettingsBtn");
+            Click(restored, "ResetSettingsBtn");
+            Assert(restoredLayer.Background == null && !clock.IsEnabled, "Reset did not clear rotation");
+        }
+        finally { restored.Close(); }
+        Click(w, "SettingsBtn");
+        Click(w, "PlainBtn");
+        Assert(!timer.IsEnabled && Picture() is null, "Plain background kept rotating");
+    }
+
     private static void SettingsRoundTrip(MainWindow w)
     {
+        Publish(w, playing: true);
         Click(w, "SearchBtn");
         Click(w, "SettingsBtn");
         var panel = Control<FrameworkElement>(w, "SettingsPanel");
@@ -237,9 +284,11 @@ internal static partial class WindowRegression
         Color BackgroundColor() => ((SolidColorBrush)surface.Background).Color;
         var initial = BackgroundColor();
         Click(w, "LightBtn");
+        Click(w, "SunsetBtn");
         Assert(BackgroundColor() != initial, "Light palette not applied");
         Capture(w, "settings-light");
         Click(w, "OceanBtn");
+        Click(w, "AutoSceneBtn");
         Control<CheckBox>(w, "GlassCheck").IsChecked = true;
         Control<CheckBox>(w, "PinCheck").IsChecked = false;
         Control<CheckBox>(w, "ScrollCheck").IsChecked = false;
@@ -673,6 +722,7 @@ internal static partial class WindowRegression
         Click(w, "PlayBtn");
         Seek(w, .75);
         WaitFor(() => Math.Abs(player.Position.TotalSeconds - 15) < .2 && !player.IsPlaying, "Seek resumed or missed 15s");
+        AssertTimes(w, "0:15", "0:20");
         Seek(w, .25);
         WaitFor(() => Math.Abs(player.Position.TotalSeconds - 5) < .2, "Backward seek missed 5s");
         Click(w, "VolumeToggleBtn");
@@ -688,6 +738,7 @@ internal static partial class WindowRegression
         Assert(player.Volume == 1.5, "Boost did not apply the requested gain");
         Settle(w);
         Assert(!player.IsPlaying && Math.Abs(player.Position.TotalSeconds - 5) < .3, "Boost moved paused playback");
+        AssertTimes(w, "0:05", "0:20");
         Capture(w, "seek-boost");
         Click(w, "PlayBtn");
         WaitFor(() => player.Position.TotalSeconds > 5.4, "Did not resume after boost");
@@ -919,6 +970,44 @@ internal static partial class WindowRegression
         Assert(clock.Position(12, 0, true, 1, start, start.AddSeconds(12), 12) == 0, "Unknown duration retained a position");
     }
 
+    private static void AssertTimes(MainWindow w, string position, string duration)
+    {
+        var left = Control<TextBlock>(w, "ElapsedText");
+        var right = Control<TextBlock>(w, "DurationText");
+        Assert(left.IsVisible && right.IsVisible && left.Text == position && right.Text == duration,
+            $"Expected {position} / {duration}, displayed {left.Text} / {right.Text}");
+    }
+
+    private static void TimelineLabels(MainWindow w)
+    {
+        void Show(double position, double duration, string elapsed, string total)
+        {
+            Call(w, "Render", new MediaSnapshot("Acid Groove 1 (Mixed)", "Dasf", "Spotify", true, true, null,
+                TimeSpan.FromSeconds(position), TimeSpan.FromSeconds(duration)));
+            AssertTimes(w, elapsed, total);
+        }
+
+        Show(0, 190, "0:00", "3:10");
+        Show(146.9, 190, "2:26", "3:10");
+        Settle(w);
+        var bar = Control<Slider>(w, "Progress");
+        var left = Control<TextBlock>(w, "ElapsedText");
+        var right = Control<TextBlock>(w, "DurationText");
+        Assert(left.TranslatePoint(new Point(), bar).Y > bar.ActualHeight / 2, "Elapsed time overlaps the line");
+        AssertNear(left.TranslatePoint(new Point(), bar).X, 0, "Elapsed time is not at the start");
+        AssertNear(right.TranslatePoint(new Point(right.ActualWidth, 0), bar).X, bar.ActualWidth, "Duration is not at the end");
+        Capture(w, "timeline");
+        Show(190.5, 190, "3:10", "3:10");
+        Show(0, 3700, "0:00", "1:01:40");
+        Show(0, 7200, "0:00", "2:00:00");
+        Show(3601, 7200, "1:00:01", "2:00:00");
+        Settle(w);
+        Capture(w, "timeline-hours");
+        Show(92, 0, "1:32", "--:--");
+        Assert(!bar.IsEnabled && bar.Value == 0, "Unbounded audio allowed seek");
+        Show(0, 0, "--:--", "--:--");
+    }
+
     private static void ResetProgress(MainWindow w)
     {
         Publish(w, playing: true);
@@ -927,6 +1016,7 @@ internal static partial class WindowRegression
         w.SummonFromTray();
         Settle(w);
         Assert(Control<TextBlock>(w, "TitleText").Text == "No media playing", "Old title survived restore");
+        AssertTimes(w, "--:--", "--:--");
     }
 
     private static void WithOfflineTool(Action run)
